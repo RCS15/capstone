@@ -1,14 +1,15 @@
-
 import { NextResponse } from 'next/server';
-import { createClient } from '@/lib/supabase/server.js';
+import { createClient } from '@/lib/supabase/server';
 
 export async function GET() {
   try {
     const supabase = await createClient();
 
-    const { data, error } = await supabase.auth.getClaims();
+    // Memverifikasi identitas pengguna
+    const { data: authData, error: authError } =
+      await supabase.auth.getClaims();
 
-    if (error || !data?.claims?.sub) {
+    if (authError || !authData?.claims?.sub) {
       return NextResponse.json(
         {
           success: false,
@@ -18,17 +19,46 @@ export async function GET() {
       );
     }
 
+    const userId = authData.claims.sub;
+
+    // Mengambil profil pengguna
+    const { data: profile, error: profileError } =
+      await supabase
+        .from('profiles')
+        .select('id_user, nama, email, role')
+        .eq('id_user', userId)
+        .maybeSingle();
+
+    if (profileError) {
+      console.error('Profile error:', profileError);
+
+      return NextResponse.json(
+        {
+          success: false,
+          message: 'Gagal mengambil profil pengguna',
+        },
+        { status: 500 }
+      );
+    }
+
+    if (!profile) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: 'Profil pengguna belum tersedia',
+        },
+        { status: 404 }
+      );
+    }
+
     return NextResponse.json({
       success: true,
-      message: 'Autentikasi berhasil',
-      user: {
-        id: data.claims.sub,
-        email: data.claims.email,
-      },
+      message: 'Profil pengguna berhasil diambil',
+      data: profile,
     });
 
   } catch (error) {
-    console.error('Auth error:', error);
+    console.error('Get profile error:', error);
 
     return NextResponse.json(
       {
