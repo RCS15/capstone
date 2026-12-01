@@ -102,7 +102,7 @@ export async function findTransaksiByNomor(supabase, nomorNota) {
       pelanggan (
         id_pelanggan,
         nama_pelanggan,
-        telepon,
+        no_telepon,
         alamat
       )
     `)
@@ -120,9 +120,9 @@ export async function findTransaksiByNomor(supabase, nomorNota) {
   const { data: detail, error: detailError } = await supabase
     .from('detail_barang')
     .select(`
-      id,
+      id_detail,
       id_barang,
-      jumlah_normal,
+      jumlah_reguler,
       jumlah_spotting,
       harga_normal,
       harga_spotting,

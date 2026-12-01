@@ -1,4 +1,3 @@
-
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 
@@ -64,7 +63,7 @@ export async function GET(request, context) {
     const { data: pelanggan, error: pelangganError } =
       await supabase
         .from("pelanggan")
-        .select("id_pelanggan, nama, kategori, alamat, telepon")
+        .select("id_pelanggan, nama_pelanggan, kategori, alamat, no_telepon")
         .eq("id_pelanggan", pembayaran.id_pelanggan)
         .single();
 
@@ -114,10 +113,10 @@ export async function GET(request, context) {
         await supabase
           .from("detail_barang")
           .select(`
-            id,
+            id_detail,
             nomor_nota,
             id_barang,
-            jumlah_normal,
+            jumlah_reguler,
             jumlah_spotting,
             harga_normal,
             harga_spotting,
