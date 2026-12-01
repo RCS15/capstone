@@ -1,8 +1,6 @@
 const KATEGORI_PELANGGAN = [
-  'harian',
   'villa',
-  'hotel',
-  'lainnya',
+  'spa',
 ];
 
 export class ValidationError extends Error {

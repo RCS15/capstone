@@ -6,7 +6,7 @@ import {
   createPelanggan,
 } from '@/services/pelanggan-service';
 
-const KATEGORI = ['harian', 'villa', 'hotel', 'lainnya'];
+const KATEGORI = ['villa', 'spa'];
 
 function getUserId(claimsData) {
   return claimsData?.claims?.sub ?? null;
