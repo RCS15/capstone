@@ -1,7 +1,7 @@
 import { Receipt, Wallet, Users, Target } from "lucide-react";
 import StatCard from "@/components/ui/StatCard";
-import Badge from "@/components/ui/Badge";
-import { user, kpi, keuangan, transaksi, statusTone } from "@/data/dashboard";
+import DashboardBottom from "@/components/dashboard/DashboardBottom";
+import { user, kpi, keuangan } from "@/data/dashboard";
 
 export const metadata = { title: "Dashboard | Bali Puspa Laundry" };
 
@@ -34,34 +34,7 @@ export default function DashboardPage() {
         </dl>
       </section>
 
-      <section className="rounded-xl border border-line bg-white">
-        <div className="px-4 pt-4 lg:px-5">
-          <h2 className="text-base font-bold">Transaksi terbaru</h2>
-        </div>
-        <div className="overflow-x-auto">
-          <table className="mt-3 w-full min-w-[640px] text-left text-sm">
-            <thead className="border-y border-line bg-surface text-xs text-navy-600">
-              <tr>
-                {["No. nota", "Pelanggan", "Tipe", "Item", "Total", "Status"].map((h) => (
-                  <th key={h} scope="col" className="px-4 py-2.5 font-medium lg:px-5">{h}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-line">
-              {transaksi.map((t) => (
-                <tr key={t.id}>
-                  <td className="px-4 py-3 font-medium lg:px-5">#{t.id}</td>
-                  <td className="px-4 py-3 lg:px-5">{t.pelanggan}</td>
-                  <td className="px-4 py-3 lg:px-5">{t.tipe}</td>
-                  <td className="px-4 py-3 lg:px-5">{t.item}</td>
-                  <td className="px-4 py-3 font-semibold lg:px-5">{t.total}</td>
-                  <td className="px-4 py-3 lg:px-5"><Badge tone={statusTone[t.status]}>{t.status}</Badge></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </section>
+      <DashboardBottom />
     </div>
   );
 }

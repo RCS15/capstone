@@ -1,0 +1,26 @@
+@import "tailwindcss";
+
+/* Design token Bali Puspa Laundry (perkiraan dari Figma; sesuaikan jika ada nilai pasti) */
+@theme {
+  --color-brand-50: #e8f3ef;
+  --color-brand-500: #1f7a65;
+  --color-brand-600: #1a6b58;
+  --color-brand-700: #145646;
+  --color-navy-900: #0f2747;
+  --color-navy-600: #3d5373;
+  --color-navy-400: #7b8aa3;
+  --color-surface: #eef1fb;
+  --color-ink: #17395f;
+  --color-mint: #3dbfae;
+  --color-mint-soft: #d6f3ee;
+  --color-line: #dde3ee;
+  --color-danger: #c62f3b;
+
+  --font-sans: var(--font-inter, var(--font-jakarta)), ui-sans-serif, system-ui, sans-serif;
+}
+
+body {
+  background: var(--color-surface);
+  color: var(--color-navy-900);
+  font-family: var(--font-sans);
+}

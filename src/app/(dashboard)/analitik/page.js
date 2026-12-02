@@ -1,10 +1,7 @@
-export const metadata = { title: "Analitik Bisnis | Bali Puspa Laundry" };
+import AnalitikView from "@/components/analitik/AnalitikView";
 
-export default function Page() {
-  return (
-    <section className="p-8">
-      <h1 className="text-2xl font-bold">Analitik Bisnis</h1>
-      <p className="mt-2 text-navy-600">Halaman ini sedang dikerjakan.</p>
-    </section>
-  );
+export const metadata = { title: "Analisis Data | Bali Puspa Laundry" };
+
+export default function AnalitikPage() {
+  return <AnalitikView />;
 }

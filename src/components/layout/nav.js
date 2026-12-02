@@ -1,17 +1,22 @@
-import { LayoutDashboard, ReceiptText, FilePlus2, Users, FileBarChart, LineChart, BookOpen } from "lucide-react";
+import { LayoutDashboard, ReceiptText, CirclePlus, Users, FileBarChart, LineChart, BookOpen } from "lucide-react";
 
-// Menu sidebar (desktop). `soon` = halaman belum dibuat.
+// Sidebar desktop. `soon` = halaman belum dibuat. `children` = grup yang bisa dilipat.
 export const sidebarNav = [
   { label: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
-  { label: "Semua Transaksi", href: "/transaksi", icon: ReceiptText },
-  { label: "Tambah Transaksi", href: "/transaksi/tambah", icon: FilePlus2, soon: true },
+  {
+    label: "Transaksi",
+    children: [
+      { label: "Semua Transaksi", href: "/transaksi", icon: ReceiptText },
+      { label: "Tambah Transaksi", href: "/transaksi/tambah", icon: CirclePlus },
+    ],
+  },
   { label: "Pelanggan & Villa", href: "/pelanggan", icon: Users },
   { label: "Rekapitulasi", href: "/rekapitulasi", icon: FileBarChart },
   { label: "Analisis Data", href: "/analitik", icon: LineChart },
-  { label: "Katalog Layanan", href: "/katalog", icon: BookOpen, soon: true },
+  { label: "Katalog Layanan", href: "/katalog", icon: BookOpen },
 ];
 
-// Menu bawah (mobile), sesuai desain mobile.
+// Menu bawah (mobile).
 export const mobileNav = [
   { label: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
   { label: "Transaksi", href: "/transaksi", icon: ReceiptText },
@@ -20,6 +25,12 @@ export const mobileNav = [
   { label: "Analitik", href: "/analitik", icon: LineChart },
 ];
 
+const allHrefs = [...sidebarNav.flatMap((i) => i.children ?? [i]), ...mobileNav].map((i) => i.href);
+
+// Aktif jika path sama, atau path turunan yang tidak dimiliki menu lain yang lebih spesifik
+// (mis. /transaksi/tambah hanya mengaktifkan "Tambah Transaksi", bukan "Semua Transaksi").
 export function isActive(pathname, href) {
-  return pathname === href || pathname.startsWith(href + "/");
+  if (pathname === href) return true;
+  if (!pathname.startsWith(href + "/")) return false;
+  return !allHrefs.some((h) => h !== href && h.startsWith(href + "/") && (pathname === h || pathname.startsWith(h + "/")));
 }

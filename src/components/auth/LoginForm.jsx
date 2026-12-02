@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import Image from "next/image";
+import { AtSign, Lock } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { login } from "@/lib/auth";
 
@@ -16,7 +17,7 @@ function EyeIcon({ open }) {
 }
 
 const inputClass =
-  "w-full rounded-lg border border-line bg-white px-3.5 py-2.5 text-sm text-navy-900 placeholder:text-navy-400 outline-none transition focus:border-brand-500 focus:ring-3 focus:ring-brand-500/20 aria-[invalid=true]:border-danger aria-[invalid=true]:focus:ring-danger/20";
+  "w-full rounded-lg border border-line bg-[#f6f8f7] px-3.5 py-3 text-sm text-navy-900 placeholder:text-navy-400 outline-none transition focus:border-brand-500 focus:ring-3 focus:ring-brand-500/20 aria-[invalid=true]:border-danger aria-[invalid=true]:focus:ring-danger/20";
 
 export default function LoginForm() {
   const router = useRouter();
@@ -70,7 +71,7 @@ export default function LoginForm() {
   }
 
   return (
-    <div className="w-full max-w-sm rounded-2xl border border-line bg-white p-8 shadow-[0_8px_30px_rgba(15,39,71,0.07)]">
+    <div className="w-full max-w-sm rounded-3xl border border-line bg-white p-8 shadow-[0_8px_30px_rgba(15,39,71,0.07)]">
       <div className="flex flex-col items-center text-center">
         <Image
           src="/logo.png"
@@ -78,18 +79,18 @@ export default function LoginForm() {
           width={512}
           height={509}
           priority
-          className="h-28 w-auto"
+          className="h-20 w-auto"
         />
-        <h1 className="sr-only">Bali Puspa Laundry</h1>
+        <h1 className="mt-4 text-2xl font-extrabold tracking-tight text-ink">BALI PUSPA LAUNDRY</h1>
         <span className="mt-3 rounded-full bg-brand-50 px-2.5 py-0.5 text-[11px] font-medium text-brand-700">
           Management System
         </span>
       </div>
 
       <div className="mt-7">
-        <h2 className="text-xl font-bold">Selamat datang kembali</h2>
+        <h2 className="text-xl font-bold">Welcome Back</h2>
         <p className="mt-1 text-sm text-navy-600">
-          Masuk untuk mengelola operasional laundry Anda secara efisien.
+          Masuk untuk mengelola operasional laundry Anda secara terpusat.
         </p>
       </div>
 
@@ -98,6 +99,8 @@ export default function LoginForm() {
           <label htmlFor="email" className="mb-1.5 block text-sm font-medium">
             Email
           </label>
+          <div className="relative">
+          <AtSign className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-navy-400" aria-hidden />
           <input
             id="email"
             type="email"
@@ -110,8 +113,9 @@ export default function LoginForm() {
             }}
             aria-invalid={!!errors.email}
             aria-describedby={errors.email ? "email-error" : undefined}
-            className={inputClass}
+            className={`${inputClass} pl-10`}
           />
+          </div>
           {errors.email && (
             <p id="email-error" className="mt-1.5 text-xs text-danger">{errors.email}</p>
           )}
@@ -119,9 +123,10 @@ export default function LoginForm() {
 
         <div>
           <label htmlFor="password" className="mb-1.5 block text-sm font-medium">
-            Kata sandi
+            Kata Sandi
           </label>
           <div className="relative">
+            <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-navy-400" aria-hidden />
             <input
               id="password"
               type={showPassword ? "text" : "password"}
@@ -134,7 +139,7 @@ export default function LoginForm() {
               }}
               aria-invalid={!!errors.password}
               aria-describedby={errors.password ? "password-error" : undefined}
-              className={`${inputClass} pr-11`}
+              className={`${inputClass} pl-10 pr-11`}
             />
             <button
               type="button"
@@ -159,9 +164,9 @@ export default function LoginForm() {
         <button
           type="submit"
           disabled={loading}
-          className="w-full rounded-lg bg-brand-600 py-2.5 text-sm font-semibold text-white transition hover:bg-brand-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600 disabled:cursor-not-allowed disabled:opacity-70"
+          className="w-full rounded-xl bg-brand-600 py-3 text-sm font-bold tracking-wide text-white transition hover:bg-brand-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600 disabled:cursor-not-allowed disabled:opacity-70"
         >
-          {loading ? "Memproses..." : "Masuk"}
+          {loading ? "MEMPROSES..." : "LOGIN"}
         </button>
       </form>
     </div>
