@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Printer, Send, FileDown, RefreshCw, RotateCcw, ChevronDown, CircleCheck, Copy } from "lucide-react";
+import { Printer, Send, FileDown, RefreshCw, RotateCcw, ChevronDown, CircleCheck, Copy, QrCode, Receipt } from "lucide-react";
 import Badge from "@/components/ui/Badge";
 import Pagination from "@/components/ui/Pagination";
 import { usePelanggan } from "@/lib/pelangganStore";
@@ -159,12 +159,41 @@ export default function RekapView() {
       <section className={card} aria-label="Instruksi pembayaran">
         <div className="flex flex-wrap items-center justify-between gap-2"><div><h2 className="text-lg font-bold text-ink">Instruksi &amp; Metode Pembayaran</h2><p className="text-sm text-navy-600">Corporate Settlement Hub &amp; Lembar Otorisasi Pengesahan Faktur</p></div>
           <p className="flex gap-2"><Badge tone="blue">Tempo Aktif: Net 14 Hari</Badge><Badge tone="red">Jatuh Tempo: {tempo} {p.bulan === 11 ? p.tahun + 1 : p.tahun}</Badge></p></div>
-        <div className="mt-4 grid gap-4 md:grid-cols-2">
+        <div className="mt-4 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
           {[["BCA Virtual Account", "8271 9024 1008 9012", `a/n BPL - ${p.mitra}`], ["Mandiri Corporate Escrow", "145-00-98213-9", "a/n PT Bali Puspa Pratama"]].map(([n, no, an]) => (
-            <div key={n} className="rounded-xl bg-surface p-4"><p className="text-sm font-semibold text-ink">{n}</p>
-              <p className="mt-2 flex items-center justify-between gap-3 font-mono text-lg font-bold text-ink">{no}<button type="button" onClick={() => { navigator.clipboard?.writeText(no.replace(/\s/g, "")); setSalin(n); }} className="inline-flex items-center gap-1 rounded-lg bg-white px-3 py-1.5 font-sans text-xs font-medium"><Copy className="h-3.5 w-3.5" aria-hidden />{salin === n ? "Tersalin" : "Salin"}</button></p>
-              <p className="mt-1 text-xs text-navy-600">{an}</p></div>
+            <div key={n} className="flex flex-col justify-between rounded-xl bg-surface p-4">
+              <p className="text-sm font-semibold text-ink">{n}</p>
+              <div className="mt-3 rounded-lg bg-white p-3.5">
+                <p className="flex flex-wrap items-center justify-between gap-2 font-mono text-base font-bold text-ink">
+                  <span>{no}</span>
+                  <button type="button" onClick={() => { navigator.clipboard?.writeText(no.replace(/\s/g, "")); setSalin(n); }} className="inline-flex items-center gap-1 rounded-lg bg-surface px-2.5 py-1.5 font-sans text-xs font-medium text-navy-900 hover:bg-line/50"><Copy className="h-3.5 w-3.5" aria-hidden />{salin === n ? "Tersalin" : "Salin"}</button>
+                </p>
+                <p className="mt-1 text-xs text-navy-600">{an}</p>
+              </div>
+            </div>
           ))}
+          <div className="flex flex-col justify-between rounded-xl bg-surface p-4 md:col-span-2 xl:col-span-1">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Badge tone="green">QRIS B2B</Badge>
+                <span className="text-sm font-semibold text-ink">EDC / Delivery</span>
+              </div>
+              <Badge tone="blue">Card &amp; QR</Badge>
+            </div>
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-white p-3.5">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <QrCode className="h-7 w-7 shrink-0 text-ink" aria-hidden />
+                <div className="min-w-0">
+                  <p className="text-sm font-bold text-ink">EDC Merchant Portable</p>
+                  <p className="text-xs text-navy-600">Serah terima fisik linen di lokasi</p>
+                </div>
+              </div>
+              <span className="shrink-0 rounded-lg bg-surface px-2.5 py-1.5 text-xs font-semibold text-ink">Driver Ready</span>
+            </div>
+            <p className="mt-2.5 flex items-center gap-1.5 text-xs text-navy-600">
+              <Receipt className="h-3.5 w-3.5 shrink-0" aria-hidden /> Struk fisik EDC langsung tercetak di lokasi
+            </p>
+          </div>
         </div>
         <p className="mt-4 flex items-start gap-2 rounded-xl bg-sky-50 p-4 text-sm text-navy-600"><CircleCheck className="mt-0.5 h-4 w-4 shrink-0 text-ink" aria-hidden /><span>Berita Acara / Invoice: <b className="font-mono text-ink">{inv}</b>. Batas pembayaran {tempo} {p.bulan === 11 ? p.tahun + 1 : p.tahun}, 17:00 WITA. Pembayaran yang diterima akan langsung memperbarui status manifes pada modul audit keuangan.</span></p>
         <div className="mt-4 flex flex-wrap gap-3">
