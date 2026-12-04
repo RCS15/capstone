@@ -105,7 +105,7 @@ export default function LoginForm() {
             id="email"
             type="email"
             autoComplete="email"
-            placeholder="admin@balipuspalaundry.com"
+            placeholder="Masukan Gmail"
             value={email}
             onChange={(e) => {
               setEmail(e.target.value);

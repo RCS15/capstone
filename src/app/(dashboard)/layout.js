@@ -1,10 +1,17 @@
 import Sidebar from "@/components/layout/Sidebar";
 import Header from "@/components/layout/Header";
 import MobileNav from "@/components/layout/MobileNav";
+import { createClient } from "@/lib/supabase/server";
+import { redirect } from "next/navigation";
 
-// Layout bersama halaman setelah login: Sidebar (desktop), Header, dan menu bawah (mobile).
-// Penjaga rute (redirect jika belum login) ditambahkan saat backend tersambung.
-export default function DashboardLayout({ children }) {
+export default async function DashboardLayout({ children }) {
+  const supabase = await createClient();
+  const { data, error } = await supabase.auth.getClaims();
+
+  if (error || !data?.claims?.sub) {
+    redirect("/login");
+  }
+
   return (
     <div className="flex min-h-screen flex-1">
       <Sidebar />

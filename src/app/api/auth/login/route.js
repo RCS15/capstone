@@ -4,12 +4,20 @@ import { createClient } from '@/lib/supabase/server';
 
 export async function POST(request) {
   try {
-    // Membaca data dari request
-    const body = await request.json();
+    let body;
 
-    const { email, password } = body;
+    try {
+      body = await request.json();
+    } catch {
+      return NextResponse.json(
+        { success: false, message: 'Format JSON tidak valid' },
+        { status: 400 }
+      );
+    }
 
-    // Validasi input
+    const { email, password } =
+      body && typeof body === 'object' && !Array.isArray(body) ? body : {};
+
     if (
       typeof email !== 'string' ||
       typeof password !== 'string' ||
@@ -25,10 +33,8 @@ export async function POST(request) {
       );
     }
 
-    // Membuat koneksi Supabase
     const supabase = await createClient();
 
-    // Memverifikasi email dan password
     const { data, error } =
       await supabase.auth.signInWithPassword({
         email: email.trim(),
@@ -53,7 +59,6 @@ export async function POST(request) {
         email: data.user.email,
       },
     });
-
   } catch (error) {
     console.error('Login error:', error);
 

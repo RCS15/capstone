@@ -1,18 +1,27 @@
-// Autentikasi SEMENTARA (mock) agar UI bisa dikerjakan tanpa backend.
-// Saat backend siap, ganti isi dua fungsi ini dengan fetch ke API
-// (mis. POST /api/auth/login dan /api/auth/logout). Komponen UI tidak perlu diubah.
+async function postAuthRequest(path, body) {
+  const response = await fetch(path, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: body ? { "Content-Type": "application/json" } : undefined,
+    body: body ? JSON.stringify(body) : undefined,
+    cache: "no-store",
+  });
+  const result = await response.json();
 
-const delay = (ms) => new Promise((r) => setTimeout(r, ms));
-
-export async function login({ email, password }) {
-  await delay(600);
-  if (!email || !password) {
-    return { success: false, message: "Email dan kata sandi wajib diisi." };
+  if (!response.ok || !result.success) {
+    return {
+      success: false,
+      message: result.message || "Permintaan autentikasi gagal.",
+    };
   }
-  return { success: true, message: "Login berhasil" };
+
+  return result;
 }
 
-export async function logout() {
-  await delay(200);
-  return { success: true, message: "Logout berhasil" };
+export function login({ email, password }) {
+  return postAuthRequest("/api/auth/login", { email, password });
+}
+
+export function logout() {
+  return postAuthRequest("/api/auth/logout");
 }
