@@ -9,7 +9,7 @@ import { sidebarNav, isActive } from "./nav";
 
 const BASE_ITEM_CLASS = "flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition";
 
-function NavItem({ item, pathname }) {
+function NavItem({ item, pathname, onNavigate }) {
   const { label, href, icon: Icon, soon } = item;
   if (soon) {
     return (
@@ -22,6 +22,7 @@ function NavItem({ item, pathname }) {
   return (
     <Link
       href={href}
+      onClick={onNavigate}
       aria-current={active ? "page" : undefined}
       className={`${BASE_ITEM_CLASS} focus-visible:outline-2 focus-visible:outline-brand-600 ${active ? "bg-brand-600 text-white" : "text-navy-600 hover:bg-brand-50"
         }`}
@@ -31,7 +32,7 @@ function NavItem({ item, pathname }) {
   );
 }
 
-function NavGroup({ item, pathname }) {
+function NavGroup({ item, pathname, onNavigate }) {
   const [open, setOpen] = useState(true);
   const hasActiveChild = item.children.some((child) => isActive(pathname, child.href));
 
@@ -53,7 +54,7 @@ function NavGroup({ item, pathname }) {
       {open && (
         <div className="ml-3 flex flex-col gap-1 border-l border-line pl-2">
           {item.children.map((child) => (
-            <NavItem key={child.href} item={child} pathname={pathname} />
+            <NavItem key={child.href} item={child} pathname={pathname} onNavigate={onNavigate} />
           ))}
         </div>
       )}
@@ -61,8 +62,25 @@ function NavGroup({ item, pathname }) {
   );
 }
 
-export default function Sidebar() {
+export function SidebarNav({ onNavigate }) {
   const pathname = usePathname();
+  return (
+    <>
+      <p className="px-5 pb-2 pt-3 text-xs font-medium text-navy-400">Menu operasional</p>
+      <nav aria-label="Menu utama" className="flex flex-col gap-1 px-3">
+        {sidebarNav.map((item) =>
+          item.children ? (
+            <NavGroup key={item.label} item={item} pathname={pathname} onNavigate={onNavigate} />
+          ) : (
+            <NavItem key={item.href} item={item} pathname={pathname} onNavigate={onNavigate} />
+          )
+        )}
+      </nav>
+    </>
+  );
+}
+
+export default function Sidebar() {
   return (
     <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col border-r border-line bg-white lg:flex">
       <div className="flex items-center gap-3 px-5 py-5">
@@ -72,16 +90,7 @@ export default function Sidebar() {
           <p className="text-xs text-navy-400">Management System</p>
         </div>
       </div>
-      <p className="px-5 pb-2 pt-3 text-xs font-medium text-navy-400">Menu operasional</p>
-      <nav aria-label="Menu utama" className="flex flex-col gap-1 px-3">
-        {sidebarNav.map((item) =>
-          item.children ? (
-            <NavGroup key={item.label} item={item} pathname={pathname} />
-          ) : (
-            <NavItem key={item.href} item={item} pathname={pathname} />
-          )
-        )}
-      </nav>
+      <SidebarNav />
     </aside>
   );
 }
