@@ -1,143 +1,490 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { Search, Download, Plus, Eye, Pencil, Trash2, ChevronDown, Users, Building2, User, BadgeCheck, TrendingUp } from "lucide-react";
+import { useEffect, useState } from "react";
+import {
+  Building2,
+  ChevronDown,
+  Eye,
+  Pencil,
+  Plus,
+  Search,
+  Trash2,
+  UserRound,
+  Users,
+} from "lucide-react";
+import Link from "next/link";
 import StatCard from "@/components/ui/StatCard";
 import Pagination from "@/components/ui/Pagination";
+import { apiRequest } from "@/lib/api";
 import CustomerFormModal from "./CustomerFormModal";
 import DeleteCustomerModal from "./DeleteCustomerModal";
-import Link from "next/link";
-import { rupiah } from "@/data/pelanggan";
-import { usePelanggan, setPelanggan } from "@/lib/pelangganStore";
 
-const tabs = [
-  { key: "Semua", label: "Semua (142)" },
-  { key: "Villa", label: "Villa (38)" },
-  { key: "Regular", label: "Spa (104)" }, // label mengikuti desain; datanya "Regular"
-];
-const select = "w-full appearance-none rounded-xl bg-surface px-4 py-3 pr-10 text-sm outline-none focus:ring-2 focus:ring-ink/15";
-const initials = (n) => n.split(" ").slice(0, 2).map((w) => w[0]).join("").toUpperCase();
+const PAGE_SIZE = 10;
+const CATEGORY_LABELS = { villa: "Villa", spa: "Spa" };
+const selectClass =
+  "w-full appearance-none rounded-xl bg-surface px-4 py-3 pr-10 text-sm outline-none focus:ring-2 focus:ring-ink/15";
+
+function initials(name) {
+  return (name || "")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0])
+    .join("")
+    .toUpperCase();
+}
+
+function formatDate(value) {
+  if (!value) return "-";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime())
+    ? "-"
+    : new Intl.DateTimeFormat("id-ID", {
+        dateStyle: "medium",
+        timeZone: "Asia/Makassar",
+      }).format(date);
+}
+
+function LoadingRows() {
+  return (
+    <tr>
+      <td colSpan={6} className="px-5 py-12 text-center text-sm text-navy-600">
+        Memuat data pelanggan...
+      </td>
+    </tr>
+  );
+}
 
 export default function CustomersView() {
-  const rows = usePelanggan();
-  const [q, setQ] = useState("");
-  const [tab, setTab] = useState("Semua");
-  const [area, setArea] = useState("Semua");
+  const [query, setQuery] = useState("");
+  const [category, setCategory] = useState("");
   const [page, setPage] = useState(1);
-  const [form, setForm] = useState(null); // null | "new" | customer
+  const [refresh, setRefresh] = useState(0);
+  const [summaryRefresh, setSummaryRefresh] = useState(0);
+  const [list, setList] = useState({
+    status: "loading",
+    rows: [],
+    total: 0,
+    totalPages: 1,
+    error: "",
+  });
+  const [summary, setSummary] = useState({
+    status: "loading",
+    counts: null,
+    error: "",
+  });
+  const [form, setForm] = useState(null);
   const [del, setDel] = useState(null);
 
-  const areas = useMemo(() => [...new Set(rows.map((r) => r.area))], [rows]);
-  const shown = useMemo(() => rows.filter((r) =>
-    (tab === "Semua" || r.jenis === tab) && (area === "Semua" || r.area === area) &&
-    (r.nama + r.pic + r.telepon).toLowerCase().includes(q.toLowerCase())), [rows, tab, area, q]);
+  useEffect(() => {
+    const controller = new AbortController();
+    let active = true;
+    const timer = setTimeout(async () => {
+      const params = new URLSearchParams({
+        page: String(page),
+        limit: String(PAGE_SIZE),
+      });
+      if (query.trim()) params.set("q", query.trim());
+      if (category) params.set("kategori", category);
 
-  function save(data) {
-    setPelanggan(data.id ? rows.map((r) => (r.id === data.id ? data : r))
-      : [{ ...data, id: Date.now(), pic: data.jenis === "Villa" ? "PIC: -" : "Pelanggan Pribadi", area: "—", transaksi: 0, pengeluaran: 0 }, ...rows]);
-    setForm(null);
+      try {
+        const result = await apiRequest(`/api/pelanggan?${params}`, {
+          signal: controller.signal,
+        });
+        if (active) {
+          setList({
+            status: "success",
+            rows: result.data ?? [],
+            total: result.total ?? 0,
+            totalPages: Math.max(1, result.total_pages ?? 1),
+            error: "",
+          });
+        }
+      } catch (error) {
+        if (active && error.name !== "AbortError") {
+          setList({
+            status: "error",
+            rows: [],
+            total: 0,
+            totalPages: 1,
+            error: error.message,
+          });
+        }
+      }
+    }, query ? 250 : 0);
+
+    return () => {
+      active = false;
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [category, page, query, refresh]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let active = true;
+    const params = new URLSearchParams({ page: "1", limit: "1" });
+
+    Promise.all([
+      apiRequest(`/api/pelanggan?${params}`, { signal: controller.signal }),
+      apiRequest(`/api/pelanggan?${params}&kategori=villa`, {
+        signal: controller.signal,
+      }),
+      apiRequest(`/api/pelanggan?${params}&kategori=spa`, {
+        signal: controller.signal,
+      }),
+    ])
+      .then(([all, villa, spa]) => {
+        if (active) {
+          setSummary({
+            status: "success",
+            counts: {
+              total: all.total ?? 0,
+              villa: villa.total ?? 0,
+              spa: spa.total ?? 0,
+            },
+            error: "",
+          });
+        }
+      })
+      .catch((error) => {
+        if (active && error.name !== "AbortError") {
+          setSummary({ status: "error", counts: null, error: error.message });
+        }
+      });
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [summaryRefresh]);
+
+  function beginListReload() {
+    setList((current) => ({ ...current, status: "loading", error: "" }));
   }
+
+  function retry() {
+    beginListReload();
+    setRefresh((value) => value + 1);
+  }
+
+  async function saveCustomer(payload) {
+    const customer = form === "new" ? null : form;
+    await apiRequest(
+      customer ? `/api/pelanggan/${customer.id_pelanggan}` : "/api/pelanggan",
+      {
+        method: customer ? "PUT" : "POST",
+        body: payload,
+      }
+    );
+
+    setForm(null);
+    if (!customer) {
+      setQuery("");
+      setCategory("");
+      setPage(1);
+    }
+    beginListReload();
+    setRefresh((value) => value + 1);
+    setSummary({ status: "loading", counts: null, error: "" });
+    setSummaryRefresh((value) => value + 1);
+  }
+
+  async function deleteCustomer() {
+    await apiRequest(`/api/pelanggan/${del.id_pelanggan}`, {
+      method: "DELETE",
+    });
+
+    setDel(null);
+    if (list.rows.length === 1 && page > 1) setPage((value) => value - 1);
+    beginListReload();
+    setRefresh((value) => value + 1);
+    setSummary({ status: "loading", counts: null, error: "" });
+    setSummaryRefresh((value) => value + 1);
+  }
+
+  const tabs = [
+    { key: "", label: `Semua (${summary.counts?.total ?? "—"})` },
+    { key: "villa", label: `Villa (${summary.counts?.villa ?? "—"})` },
+    { key: "spa", label: `Spa (${summary.counts?.spa ?? "—"})` },
+  ];
+  const start = list.total ? (page - 1) * PAGE_SIZE + 1 : 0;
+  const end = start + list.rows.length - 1;
 
   return (
     <div className="space-y-6 p-4 lg:p-8">
       <header className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="text-xs font-semibold uppercase tracking-wider text-brand-600">
-            Direktori klien &amp; mitra
+            Direktori pelanggan
           </p>
           <h1 className="text-2xl font-bold text-ink lg:text-3xl">
             Data Pelanggan
           </h1>
           <p className="mt-1 text-sm text-navy-600">
-            Kelola daftar mitra villa korporat, pelanggan reguler, dan riwayat kontrak layanan.
+            Kelola pelanggan kategori Villa dan Spa.
           </p>
         </div>
-        <div className="flex gap-3">
-          <button type="button" className="inline-flex items-center gap-2 rounded-lg bg-white px-4 py-2.5 text-sm font-medium text-ink"><Download className="h-4 w-4" aria-hidden /> Ekspor Data</button>
-          <button type="button" onClick={() => setForm("new")} className="inline-flex items-center gap-2 rounded-lg bg-ink px-4 py-2.5 text-sm font-semibold text-white"><Plus className="h-4 w-4" aria-hidden /> Tambah Pelanggan</button>
-        </div>
+        <button
+          type="button"
+          onClick={() => setForm("new")}
+          className="inline-flex items-center gap-2 rounded-lg bg-ink px-4 py-2.5 text-sm font-semibold text-white"
+        >
+          <Plus className="h-4 w-4" aria-hidden />
+          Tambah Pelanggan
+        </button>
       </header>
 
-      <section aria-label="Statistik" className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard label="Total pelanggan aktif" value="142" unit="Klien" icon={Users}>
-          <span className="inline-flex items-center gap-1 rounded-full bg-mint-soft px-2 py-0.5 font-semibold text-ink"><TrendingUp className="h-3 w-3" aria-hidden /> +6 bulan ini</span>
-        </StatCard>
-        <StatCard label="Mitra villa B2B" value="38" unit="Villa" icon={Building2}><span className="font-semibold text-ink">Kontrak Aktif</span> · 26,8% porsi</StatCard>
-        <StatCard label="Pelanggan reguler" value="104" unit="Pelanggan" icon={User}><span className="font-semibold text-ink">Walk-in &amp; Tamu</span> · 73,2% porsi</StatCard>
-        <StatCard label="Rata-rata retensi" value="98,2%" icon={BadgeCheck}><span className="rounded-full bg-mint-soft px-2 py-0.5 font-semibold text-ink">Optimal</span> · SLA 99,1%</StatCard>
-      </section>
+      {summary.status === "error" && (
+        <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-danger">
+          Gagal memuat ringkasan pelanggan: {summary.error}
+          <button
+            type="button"
+            className="ml-2 font-semibold underline"
+            onClick={() => {
+              setSummary({ status: "loading", counts: null, error: "" });
+              setSummaryRefresh((value) => value + 1);
+            }}
+          >
+            Coba lagi
+          </button>
+        </p>
+      )}
+
+      {summary.status === "success" && (
+        <section
+          aria-label="Ringkasan pelanggan"
+          className="grid grid-cols-1 gap-4 sm:grid-cols-3"
+        >
+          <StatCard
+            label="Total pelanggan"
+            value={summary.counts.total.toLocaleString("id-ID")}
+            unit="pelanggan"
+            icon={Users}
+          />
+          <StatCard
+            label="Kategori Villa"
+            value={summary.counts.villa.toLocaleString("id-ID")}
+            unit="pelanggan"
+            icon={Building2}
+          />
+          <StatCard
+            label="Kategori Spa"
+            value={summary.counts.spa.toLocaleString("id-ID")}
+            unit="pelanggan"
+            icon={UserRound}
+          />
+        </section>
+      )}
 
       <section className="rounded-xl bg-white">
         <div className="space-y-4 p-4 lg:p-5">
-          <div className="grid gap-3 lg:grid-cols-[1fr_auto_auto]">
-            <label className="relative block">
-              <span className="sr-only">Cari pelanggan</span>
-              <Search className="absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-navy-400" aria-hidden />
-              <input value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} placeholder="Cari nama pelanggan, nama villa, nomor telepon" className="w-full rounded-xl bg-surface py-3 pl-11 pr-4 text-sm outline-none focus:ring-2 focus:ring-ink/15" />
-            </label>
-            <div className="relative lg:w-72">
-              <select aria-label="Filter area" value={area} onChange={(e) => { setArea(e.target.value); setPage(1); }} className={select}>
-                <option value="Semua">Semua Area</option>
-                {areas.map((a) => <option key={a}>{a}</option>)}
-              </select>
-              <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-navy-400" aria-hidden />
-            </div>
-            <div className="relative lg:w-48">
-              <select aria-label="Filter status" className={select}><option>Semua Status</option><option>Aktif</option><option>Nonaktif</option></select>
-              <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-navy-400" aria-hidden />
-            </div>
-          </div>
+          <label className="relative block">
+            <span className="sr-only">Cari nama pelanggan</span>
+            <Search
+              className="absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-navy-400"
+              aria-hidden
+            />
+            <input
+              value={query}
+              onChange={(event) => {
+                beginListReload();
+                setQuery(event.target.value);
+                setPage(1);
+              }}
+              placeholder="Cari nama pelanggan"
+              className="w-full rounded-xl bg-surface py-3 pl-11 pr-4 text-sm outline-none focus:ring-2 focus:ring-ink/15"
+            />
+          </label>
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div role="tablist" className="inline-flex rounded-xl bg-surface p-1">
-              {tabs.map((t) => (
-                <button key={t.key} role="tab" aria-selected={tab === t.key} onClick={() => { setTab(t.key); setPage(1); }} className={`rounded-lg px-4 py-2 text-sm font-medium ${tab === t.key ? "bg-white text-ink shadow-sm" : "text-navy-600"}`}>{t.label}</button>
+            <div
+              role="tablist"
+              aria-label="Filter kategori pelanggan"
+              className="inline-flex rounded-xl bg-surface p-1"
+            >
+              {tabs.map((tab) => (
+                <button
+                  key={tab.key || "all"}
+                  type="button"
+                  role="tab"
+                  aria-selected={category === tab.key}
+                  onClick={() => {
+                    beginListReload();
+                    setCategory(tab.key);
+                    setPage(1);
+                  }}
+                  className={`rounded-lg px-4 py-2 text-sm font-medium ${
+                    category === tab.key
+                      ? "bg-white text-ink shadow-sm"
+                      : "text-navy-600"
+                  }`}
+                >
+                  {tab.label}
+                </button>
               ))}
             </div>
-            <p className="text-sm text-navy-600">Menampilkan {shown.length} data pelanggan</p>
+            {list.status === "success" && (
+              <p className="text-sm text-navy-600">
+                Menampilkan {list.rows.length} dari {list.total} pelanggan
+              </p>
+            )}
           </div>
         </div>
 
+        {list.status === "error" && (
+          <div className="px-5 pb-3" role="alert">
+            <p className="text-sm text-danger">{list.error}</p>
+            <button
+              type="button"
+              onClick={retry}
+              className="mt-2 text-sm font-semibold text-ink underline"
+            >
+              Coba lagi
+            </button>
+          </div>
+        )}
+
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[900px] text-left text-sm">
+          <table
+            className="w-full min-w-[780px] text-left text-sm"
+            aria-busy={list.status === "loading"}
+          >
             <thead className="bg-surface text-xs uppercase tracking-wide text-navy-600">
-              <tr>{["Nama pelanggan", "Alamat", "Nomor telepon", "Jenis pelanggan", "Total transaksi", "Total pengeluaran", "Aksi"].map((h) => <th key={h} scope="col" className="px-5 py-3.5 font-semibold">{h}</th>)}</tr>
+              <tr>
+                {[
+                  "Nama pelanggan",
+                  "Alamat",
+                  "Nomor telepon",
+                  "Kategori",
+                  "Dibuat",
+                  "Aksi",
+                ].map((heading) => (
+                  <th
+                    key={heading}
+                    scope="col"
+                    className="px-5 py-3.5 font-semibold"
+                  >
+                    {heading}
+                  </th>
+                ))}
+              </tr>
             </thead>
             <tbody className="divide-y divide-line">
-              {shown.map((r) => (
-                <tr key={r.id} className="odd:bg-white even:bg-surface/40">
-                  <td className="px-5 py-4">
-                    <div className="flex items-center gap-3">
-                      <span aria-hidden className={`grid h-11 w-11 shrink-0 place-items-center rounded-full text-sm font-bold text-ink ${r.jenis === "Villa" ? "bg-mint-soft" : "bg-sky-100"}`}>{initials(r.nama)}</span>
-                      <div><p className="font-semibold text-ink">{r.nama}</p><p className="text-xs text-navy-600">{r.pic}</p></div>
-                    </div>
-                  </td>
-                  <td className="px-5 py-4"><p className="font-medium">{r.area}</p><p className="text-xs text-navy-600">{r.alamat}</p></td>
-                  <td className="whitespace-nowrap px-5 py-4 font-medium">{r.telepon}</td>
-                  <td className="px-5 py-4"><span className={`rounded-full px-3 py-1 text-xs font-semibold ${r.jenis === "Villa" ? "bg-mint-soft text-ink" : "bg-sky-100 text-sky-800"}`}>{r.jenis}</span></td>
-                  <td className="px-5 py-4 text-right font-medium">{r.transaksi} Transaksi</td>
-                  <td className="whitespace-nowrap px-5 py-4 text-right font-semibold text-ink">{rupiah(r.pengeluaran)}</td>
-                  <td className="px-5 py-4">
-                    <div className="flex gap-1 text-navy-600">
-                      <Link href={`/pelanggan/${r.id}`} aria-label={`Lihat ${r.nama}`} className="rounded-lg p-2 hover:bg-surface"><Eye className="h-[18px] w-[18px]" /></Link>
-                      <button type="button" aria-label={`Edit ${r.nama}`} onClick={() => setForm(r)} className="rounded-lg p-2 hover:bg-surface"><Pencil className="h-[18px] w-[18px]" /></button>
-                      <button type="button" aria-label={`Hapus ${r.nama}`} onClick={() => setDel(r)} className="rounded-lg p-2 hover:bg-red-50 hover:text-danger"><Trash2 className="h-[18px] w-[18px]" /></button>
-                    </div>
+              {list.status === "loading" ? (
+                <LoadingRows />
+              ) : (
+                list.rows.map((customer) => (
+                  <tr key={customer.id_pelanggan} className="odd:bg-white even:bg-surface/40">
+                    <td className="px-5 py-4">
+                      <div className="flex items-center gap-3">
+                        <span
+                          aria-hidden
+                          className={`grid h-10 w-10 shrink-0 place-items-center rounded-full text-sm font-bold text-ink ${
+                            customer.kategori === "villa"
+                              ? "bg-mint-soft"
+                              : "bg-sky-100"
+                          }`}
+                        >
+                          {initials(customer.nama_pelanggan)}
+                        </span>
+                        <p className="font-semibold text-ink">
+                          {customer.nama_pelanggan}
+                        </p>
+                      </div>
+                    </td>
+                    <td className="max-w-64 px-5 py-4 text-navy-600">
+                      <span className="line-clamp-2">
+                        {customer.alamat || "—"}
+                      </span>
+                    </td>
+                    <td className="whitespace-nowrap px-5 py-4 font-medium">
+                      {customer.no_telepon || "—"}
+                    </td>
+                    <td className="px-5 py-4">
+                      <span
+                        className={`rounded-full px-3 py-1 text-xs font-semibold ${
+                          customer.kategori === "villa"
+                            ? "bg-mint-soft text-ink"
+                            : "bg-sky-100 text-sky-800"
+                        }`}
+                      >
+                        {CATEGORY_LABELS[customer.kategori] ?? customer.kategori}
+                      </span>
+                    </td>
+                    <td className="whitespace-nowrap px-5 py-4 text-navy-600">
+                      {formatDate(customer.created_at)}
+                    </td>
+                    <td className="px-5 py-4">
+                      <div className="flex gap-1 text-navy-600">
+                        <Link
+                          href={`/pelanggan/${customer.id_pelanggan}`}
+                          aria-label={`Lihat ${customer.nama_pelanggan}`}
+                          className="rounded-lg p-2 hover:bg-surface"
+                        >
+                          <Eye className="h-[18px] w-[18px]" />
+                        </Link>
+                        <button
+                          type="button"
+                          aria-label={`Edit ${customer.nama_pelanggan}`}
+                          onClick={() => setForm(customer)}
+                          className="rounded-lg p-2 hover:bg-surface"
+                        >
+                          <Pencil className="h-[18px] w-[18px]" />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Hapus ${customer.nama_pelanggan}`}
+                          onClick={() => setDel(customer)}
+                          className="rounded-lg p-2 hover:bg-red-50 hover:text-danger"
+                        >
+                          <Trash2 className="h-[18px] w-[18px]" />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))
+              )}
+              {list.status === "success" && list.rows.length === 0 && (
+                <tr>
+                  <td colSpan={6} className="px-5 py-12 text-center text-navy-600">
+                    Tidak ada pelanggan yang cocok dengan pencarian.
                   </td>
                 </tr>
-              ))}
-              {!shown.length && <tr><td colSpan={7} className="px-5 py-12 text-center text-navy-600">Tidak ada pelanggan yang cocok dengan pencarian.</td></tr>}
+              )}
             </tbody>
           </table>
         </div>
+        <footer className="flex flex-wrap items-center justify-between gap-3 p-4">
+          <p className="text-sm text-navy-600">
+            Menampilkan <b>{start}-{Math.max(start, end)}</b> dari{" "}
+            <b>{list.total}</b> pelanggan
+          </p>
+          <Pagination
+            page={page}
+            totalPages={list.totalPages}
+            onChange={(nextPage) => {
+              beginListReload();
+              setPage(nextPage);
+            }}
+          />
+        </footer>
       </section>
 
-      <footer className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-sm text-navy-600">Menampilkan <b>1-{shown.length}</b> dari <b>142</b> pelanggan</p>
-        <Pagination page={page} totalPages={21} onChange={setPage} />
-      </footer>
-
-      {form && <CustomerFormModal customer={form === "new" ? null : form} onSave={save} onClose={() => setForm(null)} />}
-      {del && <DeleteCustomerModal customer={del} onClose={() => setDel(null)} onConfirm={() => { setPelanggan(rows.filter((r) => r.id !== del.id)); setDel(null); }} />}
+      {form && (
+        <CustomerFormModal
+          customer={form === "new" ? null : form}
+          onSave={saveCustomer}
+          onClose={() => setForm(null)}
+        />
+      )}
+      {del && (
+        <DeleteCustomerModal
+          customer={del}
+          onClose={() => setDel(null)}
+          onConfirm={deleteCustomer}
+        />
+      )}
     </div>
   );
 }
