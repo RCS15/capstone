@@ -1,8 +1,8 @@
-import CustomerDetailView from "@/components/pelanggan/CustomerDetailView";
+import TransactionDetailView from "@/components/transaksi/TransactionDetailView";
 
-export const metadata = { title: "Detail Pelanggan | Bali Puspa Laundry" };
+export const metadata = { title: "Detail Transaksi | Bali Puspa Laundry" };
 
-export default async function DetailPelangganPage({ params }) {
+export default async function DetailTransaksiPage({ params }) {
   const { id } = await params;
-  return <CustomerDetailView id={id} />;
+  return <TransactionDetailView id={id} />;
 }
