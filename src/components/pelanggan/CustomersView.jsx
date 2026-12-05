@@ -42,9 +42,15 @@ export default function CustomersView() {
     <div className="space-y-6 p-4 lg:p-8">
       <header className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-wider text-brand-600">Direktori klien &amp; mitra</p>
-          <h1 className="text-2xl font-bold text-ink lg:text-3xl">Data Pelanggan</h1>
-          <p className="mt-1 text-sm text-navy-600">Kelola daftar mitra villa korporat, pelanggan reguler, dan riwayat kontrak layanan.</p>
+          <p className="text-xs font-semibold uppercase tracking-wider text-brand-600">
+            Direktori klien &amp; mitra
+          </p>
+          <h1 className="text-2xl font-bold text-ink lg:text-3xl">
+            Data Pelanggan
+          </h1>
+          <p className="mt-1 text-sm text-navy-600">
+            Kelola daftar mitra villa korporat, pelanggan reguler, dan riwayat kontrak layanan.
+          </p>
         </div>
         <div className="flex gap-3">
           <button type="button" className="inline-flex items-center gap-2 rounded-lg bg-white px-4 py-2.5 text-sm font-medium text-ink"><Download className="h-4 w-4" aria-hidden /> Ekspor Data</button>
