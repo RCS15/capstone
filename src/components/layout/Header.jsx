@@ -6,7 +6,7 @@ import Today from "./Today";
 
 export default function Header() {
   return (
-    <header className="sticky top-0 z-10 flex items-center justify-between gap-4 border-b border-line bg-white/90 px-4 py-3 backdrop-blur lg:px-8">
+    <header className="sticky top-0 z-10 flex items-center justify-between gap-4 border-b border-line bg-white/90 px-4 py-3 backdrop-blur lg:px-8 print:hidden">
       <div className="flex items-center gap-2.5">
         <MobileMenu />
         <Image src="/logo.png" alt="Bali Puspa Laundry" width={512} height={509} className="h-9 w-auto lg:hidden" />

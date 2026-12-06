@@ -82,7 +82,7 @@ export function SidebarNav({ onNavigate }) {
 
 export default function Sidebar() {
   return (
-    <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col border-r border-line bg-white lg:flex">
+    <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col border-r border-line bg-white lg:flex print:hidden">
       <div className="flex items-center gap-3 px-5 py-5">
         <Image src="/logo.png" alt="" width={512} height={509} className="h-11 w-auto" />
         <div className="leading-tight">

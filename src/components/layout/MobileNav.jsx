@@ -7,7 +7,7 @@ import { mobileNav, isActive } from "./nav";
 export default function MobileNav() {
   const pathname = usePathname();
   return (
-    <nav aria-label="Menu utama" className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-5 border-t border-line bg-white pb-[env(safe-area-inset-bottom)] lg:hidden">
+    <nav aria-label="Menu utama" className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-5 border-t border-line bg-white pb-[env(safe-area-inset-bottom)] lg:hidden print:hidden">
       {mobileNav.map(({ label, href, icon: Icon }) => {
         const active = isActive(pathname, href);
         return (

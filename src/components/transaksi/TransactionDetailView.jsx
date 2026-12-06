@@ -4,14 +4,19 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import {
   ArrowLeft,
+  Building2,
   CalendarDays,
   MapPin,
+  Package,
+  Phone,
   Printer,
+  ReceiptText,
   UserRound,
 } from "lucide-react";
 import { apiRequest } from "@/lib/api";
 
-const card = "rounded-xl bg-white p-5";
+const card =
+  "rounded-xl border border-[#e3e9f4] bg-white shadow-[0_2px_8px_rgba(15,39,71,0.04)]";
 const headingCell =
   "px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-navy-600";
 
@@ -135,69 +140,107 @@ export default function TransactionDetailView({ id }) {
   const transaction = state.data;
   const customer = normalizeRelation(transaction.pelanggan);
   const details = transaction.detail ?? [];
+  const subtotal = details.reduce(
+    (total, detail) => total + (Number(detail.total_harga_barang) || 0),
+    0
+  );
+  const categoryLabel =
+    customer?.kategori === "villa"
+      ? "Villa"
+      : customer?.kategori === "spa"
+        ? "Spa"
+        : "Pelanggan";
 
   return (
-    <div className="space-y-6 p-4 lg:p-8">
-      <header className={`${card} flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between`}>
-        <div className="min-w-0">
-          <Link
-            href="/transaksi"
-            className="inline-flex items-center gap-1.5 text-sm font-medium text-navy-600 hover:text-ink"
-          >
-            <ArrowLeft className="h-4 w-4" aria-hidden />
-            Manajemen Transaksi
-          </Link>
-          <h1 className="mt-2 break-words text-2xl font-bold text-ink lg:text-3xl">
-            Nota {transaction.nomor_nota}
-          </h1>
-          <div className="mt-3 flex flex-wrap gap-x-5 gap-y-2 text-sm text-navy-600">
-            <span className="inline-flex items-center gap-1.5">
-              <CalendarDays className="h-4 w-4" aria-hidden />
-              Diterima:{" "}
-              <b className="text-ink">{formatDate(transaction.tgl_terima)}</b>
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <CalendarDays className="h-4 w-4" aria-hidden />
-              Dikirim:{" "}
-              <b className="text-ink">{formatDate(transaction.tgl_kirim)}</b>
-            </span>
-            <span className="text-xs">
-              Dibuat {formatDateTime(transaction.created_at)}
-            </span>
+    <div className="min-h-full space-y-4 bg-[#f0f3ff] p-3 lg:p-5 print:bg-white print:p-0">
+      <header className={`${card} p-4 lg:p-5 print:break-inside-avoid`}>
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+          <div className="min-w-0">
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-navy-600">
+              Operasional <span className="text-navy-400">/</span> Manajemen
+              Transaksi <span className="text-navy-400">/</span> Detail Nota
+            </p>
+            <h1 className="mt-2 break-words text-2xl font-bold text-[#123d55] lg:text-3xl">
+              Nota Transaksi #{transaction.nomor_nota}
+            </h1>
+            <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-navy-600">
+              <span className="rounded-full bg-[#e8f4f7] px-2.5 py-1 font-semibold text-[#087a83]">
+                {categoryLabel}
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <CalendarDays className="h-3.5 w-3.5" aria-hidden />
+                Diterima {formatDate(transaction.tgl_terima)}
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <CalendarDays className="h-3.5 w-3.5" aria-hidden />
+                Dikirim {formatDate(transaction.tgl_kirim)}
+              </span>
+              <span>Dibuat {formatDateTime(transaction.created_at)} WITA</span>
+            </div>
+          </div>
+          <div className="flex shrink-0 flex-wrap gap-2 print:hidden">
+            <Link
+              href="/transaksi"
+              className="inline-flex items-center gap-2 rounded-lg border border-line bg-white px-3.5 py-2.5 text-sm font-medium text-ink"
+            >
+              <ArrowLeft className="h-4 w-4" aria-hidden />
+              Kembali
+            </Link>
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="inline-flex items-center gap-2 rounded-lg bg-[#083e56] px-3.5 py-2.5 text-sm font-semibold text-white"
+            >
+              <Printer className="h-4 w-4" aria-hidden />
+              Cetak / Simpan PDF
+            </button>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={() => window.print()}
-          className="inline-flex items-center justify-center gap-2 rounded-lg border border-line bg-white px-4 py-2.5 text-sm font-medium text-ink"
-        >
-          <Printer className="h-4 w-4" aria-hidden />
-          Cetak
-        </button>
       </header>
 
-      <section className={card} aria-label="Pelanggan transaksi">
-        <h2 className="text-lg font-bold text-ink">Pelanggan</h2>
+      <section className={`${card} p-4 lg:p-5 print:break-inside-avoid`} aria-label="Detail pelanggan dan alamat">
+        <div className="flex items-center gap-2 border-b border-line pb-3">
+          <span className="grid h-8 w-8 place-items-center rounded-lg bg-[#e8f4f7] text-[#087a83]">
+            <Building2 className="h-4 w-4" aria-hidden />
+          </span>
+          <div>
+            <h2 className="text-base font-bold text-[#123d55]">
+              Detail Pelanggan &amp; Alamat
+            </h2>
+            <p className="text-xs text-navy-600">
+              Informasi pelanggan dari data transaksi.
+            </p>
+          </div>
+        </div>
         {customer ? (
-          <div className="mt-4 flex flex-wrap items-start gap-4">
-            <span className="grid h-12 w-12 shrink-0 place-items-center rounded-xl bg-surface text-ink">
-              <UserRound className="h-6 w-6" aria-hidden />
-            </span>
-            <div className="min-w-0">
-              <Link
-                href={`/pelanggan/${encodeURIComponent(customer.id_pelanggan)}`}
-                className="font-semibold text-ink hover:underline"
-              >
-                {customer.nama_pelanggan}
-              </Link>
-              <p className="mt-1 flex items-start gap-1.5 text-sm text-navy-600">
-                <MapPin className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
-                {customer.alamat || "Alamat tidak tersedia"}
+          <div className="mt-4 grid gap-4 md:grid-cols-2">
+            <div className="flex min-w-0 items-start gap-3">
+              <span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-[#f0f3ff] text-[#123d55]">
+                <UserRound className="h-5 w-5" aria-hidden />
+              </span>
+              <div className="min-w-0">
+                <Link
+                  href={`/pelanggan/${encodeURIComponent(customer.id_pelanggan)}`}
+                  className="font-bold text-[#123d55] hover:underline"
+                >
+                  {customer.nama_pelanggan}
+                </Link>
+                <p className="mt-1 text-xs text-navy-600">{categoryLabel}</p>
+              </div>
+            </div>
+            <div className="space-y-2 border-t border-line pt-3 text-sm md:border-l md:border-t-0 md:pl-5 md:pt-0">
+              <p className="flex items-start gap-2 text-navy-600">
+                <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-[#087a83]" aria-hidden />
+                <span>{customer.alamat || "Alamat tidak tersedia"}</span>
               </p>
               {customer.no_telepon && (
-                <p className="mt-1 text-sm text-navy-600">
+                <a
+                  href={`tel:${customer.no_telepon}`}
+                  className="flex items-center gap-2 text-sm font-semibold text-[#087a83]"
+                >
+                  <Phone className="h-4 w-4" aria-hidden />
                   {customer.no_telepon}
-                </p>
+                </a>
               )}
             </div>
           </div>
@@ -208,30 +251,38 @@ export default function TransactionDetailView({ id }) {
         )}
       </section>
 
-      <section className={card} aria-label="Detail barang transaksi">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="text-lg font-bold text-ink">Detail barang</h2>
-            <p className="mt-1 text-sm text-navy-600">
-              Rincian barang yang tercatat pada nota.
-            </p>
+      <section className={`${card} overflow-hidden print:break-inside-avoid`} aria-label="Manifest item transaksi">
+        <div className="flex flex-wrap items-center justify-between gap-3 p-4 lg:px-5">
+          <div className="flex items-center gap-2">
+            <span className="grid h-8 w-8 place-items-center rounded-lg bg-[#e8f4f7] text-[#087a83]">
+              <Package className="h-4 w-4" aria-hidden />
+            </span>
+            <div>
+              <h2 className="text-base font-bold text-[#123d55]">
+                Manifest Item &amp; Rincian Harga
+              </h2>
+              <p className="mt-0.5 text-xs text-navy-600">
+                Daftar barang dan tarif yang tercatat pada nota.
+              </p>
+            </div>
           </div>
-          <p className="rounded-lg bg-surface px-3 py-2 text-sm font-semibold text-ink">
-            Total item: {formatNumber(transaction.total_item)}
-          </p>
+          <span className="rounded-full bg-[#e8f4f7] px-3 py-1 text-xs font-semibold text-[#087a83]">
+            {details.length} jenis barang
+          </span>
         </div>
 
-        <div className="mt-4 overflow-x-auto">
-          <table className="w-full min-w-[800px] text-sm">
-            <thead className="bg-surface">
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[880px] text-left text-sm">
+            <thead className="bg-[#f2f4ff]">
               <tr>
                 {[
+                  "No",
                   "Nama barang",
                   "Jumlah reguler",
                   "Jumlah spotting",
                   "Harga normal",
                   "Harga spotting",
-                  "Total barang",
+                  "Subtotal",
                 ].map((heading) => (
                   <th key={heading} scope="col" className={headingCell}>
                     {heading}
@@ -240,26 +291,29 @@ export default function TransactionDetailView({ id }) {
               </tr>
             </thead>
             <tbody className="divide-y divide-line">
-              {details.map((detail) => {
+              {details.map((detail, index) => {
                 const barang = normalizeRelation(detail.barang);
                 return (
-                  <tr key={detail.id_detail}>
-                    <td className="px-4 py-3.5 font-semibold text-ink">
+                  <tr key={detail.id_detail} className="odd:bg-white even:bg-[#fbfcff]">
+                    <td className="px-4 py-3 text-xs text-navy-600">
+                      {String(index + 1).padStart(2, "0")}
+                    </td>
+                    <td className="px-4 py-3 font-semibold text-[#123d55]">
                       {barang?.nama_barang ?? "Barang tidak tersedia"}
                     </td>
-                    <td className="px-4 py-3.5">
+                    <td className="whitespace-nowrap px-4 py-3">
                       {formatNumber(detail.jumlah_reguler)}
                     </td>
-                    <td className="px-4 py-3.5">
+                    <td className="whitespace-nowrap px-4 py-3">
                       {formatNumber(detail.jumlah_spotting)}
                     </td>
-                    <td className="whitespace-nowrap px-4 py-3.5">
+                    <td className="whitespace-nowrap px-4 py-3 text-navy-600">
                       {formatRupiah(detail.harga_normal)}
                     </td>
-                    <td className="whitespace-nowrap px-4 py-3.5">
+                    <td className="whitespace-nowrap px-4 py-3 text-navy-600">
                       {formatRupiah(detail.harga_spotting)}
                     </td>
-                    <td className="whitespace-nowrap px-4 py-3.5 font-semibold text-ink">
+                    <td className="whitespace-nowrap px-4 py-3 font-bold text-[#123d55]">
                       {formatRupiah(detail.total_harga_barang)}
                     </td>
                   </tr>
@@ -267,23 +321,62 @@ export default function TransactionDetailView({ id }) {
               })}
               {!details.length && (
                 <tr>
-                  <td colSpan={6} className="px-4 py-10 text-center text-navy-600">
+                  <td colSpan={7} className="px-4 py-10 text-center text-navy-600">
                     Tidak ada detail barang pada nota ini.
                   </td>
                 </tr>
               )}
             </tbody>
+            {!!details.length && (
+              <tfoot className="border-t border-line bg-[#f2f4ff]">
+                <tr>
+                  <th colSpan={2} className="px-4 py-3 text-left text-xs uppercase text-navy-600">
+                    Total nota
+                  </th>
+                  <td className="px-4 py-3 font-semibold text-[#123d55]">
+                    {formatNumber(transaction.total_item)} item
+                  </td>
+                  <td colSpan={3} />
+                  <td className="whitespace-nowrap px-4 py-3 font-bold text-[#123d55]">
+                    {formatRupiah(subtotal)}
+                  </td>
+                </tr>
+              </tfoot>
+            )}
           </table>
         </div>
       </section>
 
-      <section className={`${card} flex flex-wrap items-center justify-between gap-3`}>
-        <p className="text-sm font-semibold text-navy-600">
-          Total transaksi
-        </p>
-        <p className="text-2xl font-bold text-ink">
-          {formatRupiah(transaction.total_keseluruhan)}
-        </p>
+      <section className={`${card} p-4 lg:p-5 print:break-inside-avoid`} aria-label="Ringkasan finansial">
+        <div className="flex items-center gap-2 border-b border-line pb-3">
+          <span className="grid h-8 w-8 place-items-center rounded-lg bg-[#e8f4f7] text-[#087a83]">
+            <ReceiptText className="h-4 w-4" aria-hidden />
+          </span>
+          <div>
+            <h2 className="text-base font-bold text-[#123d55]">Ringkasan Finansial</h2>
+            <p className="text-xs text-navy-600">
+              Nilai sesuai rincian dan total transaksi dari database.
+            </p>
+          </div>
+        </div>
+        <div className="mt-4 grid gap-3 sm:grid-cols-2">
+          <div className="rounded-lg bg-[#f2f4ff] p-4">
+            <p className="text-xs font-semibold uppercase tracking-wide text-navy-600">
+              Akumulasi harga barang
+            </p>
+            <p className="mt-2 text-lg font-bold text-[#123d55]">
+              {formatRupiah(subtotal)}
+            </p>
+          </div>
+          <div className="rounded-lg bg-[#083e56] p-4 text-white">
+            <p className="text-xs font-semibold uppercase tracking-wide text-white/75">
+              Total transaksi
+            </p>
+            <p className="mt-2 text-xl font-bold">
+              {formatRupiah(transaction.total_keseluruhan)}
+            </p>
+          </div>
+        </div>
       </section>
     </div>
   );

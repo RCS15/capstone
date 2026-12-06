@@ -103,7 +103,8 @@ export async function findTransaksiByNomor(supabase, nomorNota) {
         id_pelanggan,
         nama_pelanggan,
         no_telepon,
-        alamat
+        alamat,
+        kategori
       )
     `)
     .eq('nomor_nota', nomorNota)
