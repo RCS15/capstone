@@ -133,6 +133,161 @@ function Categories({ categories }) {
   );
 }
 
+function formatChartValue(value, metric) {
+  if (metric === "pendapatan") {
+    if (value >= 1_000_000) {
+      return `Rp ${(value / 1_000_000).toLocaleString("id-ID", {
+        maximumFractionDigits: 1,
+      })} jt`;
+    }
+    if (value >= 1_000) return `Rp ${Math.round(value / 1_000)} rb`;
+    return formatRupiah(value);
+  }
+  return formatNumber(value);
+}
+
+function TrendChart({ title, metric, days, villaKey, spaKey }) {
+  const width = Math.max(560, days.length * 22 + 60);
+  const height = 220;
+  const left = 58;
+  const right = 12;
+  const top = 14;
+  const bottom = 28;
+  const plotWidth = width - left - right;
+  const plotHeight = height - top - bottom;
+  const values = days.flatMap((day) => [day[villaKey], day[spaKey]]);
+  const maximum = Math.max(0, ...values);
+  const scale = maximum || 1;
+  const groupWidth = plotWidth / days.length;
+  const barWidth = Math.min(7, groupWidth * 0.32);
+  const gap = 2;
+  const series = [
+    { name: "Villa", key: villaKey, color: "#087a83" },
+    { name: "Spa", key: spaKey, color: "#29bdb2" },
+  ];
+
+  return (
+    <section className={`${PANEL} min-w-0 p-4`} aria-label={title}>
+      <h3 className="text-sm font-bold text-[#123d55]">{title}</h3>
+      <div className="mt-3 overflow-x-auto">
+        <svg
+          role="img"
+          aria-label={`${title} harian Villa dan Spa`}
+          viewBox={`0 0 ${width} ${height}`}
+          className="block h-auto w-full min-w-[560px]"
+        >
+          {[0, 0.5, 1].map((fraction) => {
+            const y = top + plotHeight * (1 - fraction);
+            return (
+              <g key={fraction}>
+                <line
+                  x1={left}
+                  x2={width - right}
+                  y1={y}
+                  y2={y}
+                  stroke="#e8edf5"
+                  strokeDasharray={fraction === 0 ? undefined : "3 4"}
+                />
+                <text
+                  x={left - 7}
+                  y={y + 3}
+                  textAnchor="end"
+                  fill="#64748b"
+                  fontSize="9"
+                >
+                  {formatChartValue(maximum * fraction, metric)}
+                </text>
+              </g>
+            );
+          })}
+          {days.map((day, index) => {
+            const center = left + groupWidth * (index + 0.5);
+            const pairWidth = barWidth * 2 + gap;
+            const showLabel =
+              index === 0 || (index + 1) % 5 === 0 || index === days.length - 1;
+
+            return (
+              <g key={day.tanggal}>
+                {series.map((item, seriesIndex) => {
+                  const value = Number(day[item.key]) || 0;
+                  const barHeight = (value / scale) * plotHeight;
+                  const x =
+                    center -
+                    pairWidth / 2 +
+                    seriesIndex * (barWidth + gap);
+                  return (
+                    <g key={item.name}>
+                      <title>
+                        {`${item.name}, ${day.tanggal}: ${formatChartValue(value, metric)}`}
+                      </title>
+                      <rect
+                        x={x}
+                        y={top + plotHeight - barHeight}
+                        width={barWidth}
+                        height={barHeight}
+                        rx="2"
+                        fill={item.color}
+                      />
+                    </g>
+                  );
+                })}
+                {showLabel && (
+                  <text
+                    x={center}
+                    y={height - 8}
+                    textAnchor="middle"
+                    fill="#64748b"
+                    fontSize="9"
+                  >
+                    {Number(day.tanggal.slice(-2))}
+                  </text>
+                )}
+              </g>
+            );
+          })}
+        </svg>
+      </div>
+      <div className="mt-2 flex gap-4 text-xs text-navy-600" aria-hidden="true">
+        {series.map((item) => (
+          <span key={item.name} className="inline-flex items-center gap-1.5">
+            <span className="h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: item.color }} />
+            {item.name}
+          </span>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function DailyTrends({ days }) {
+  return (
+    <section aria-label="Grafik pendapatan dan barang diterima">
+      <div className="mb-3">
+        <h2 className="text-base font-bold text-[#123d55]">Tren transaksi bulanan</h2>
+        <p className="mt-1 text-xs text-navy-600">
+          Perbandingan pendapatan dan barang diterima setiap hari untuk Villa dan Spa.
+        </p>
+      </div>
+      <div className="grid gap-3 xl:grid-cols-2">
+        <TrendChart
+          title="Pendapatan"
+          metric="pendapatan"
+          days={days}
+          villaKey="villaPendapatan"
+          spaKey="spaPendapatan"
+        />
+        <TrendChart
+          title="Barang diterima"
+          metric="barang"
+          days={days}
+          villaKey="villaBarang"
+          spaKey="spaBarang"
+        />
+      </div>
+    </section>
+  );
+}
+
 function TopLists({ topMitra, topBarang }) {
   return (
     <div className="grid gap-4 xl:grid-cols-[1.1fr_0.9fr]">
@@ -372,6 +527,7 @@ export default function DashboardBottom() {
       </header>
       <SummaryCards summary={data.summary} />
       <Categories categories={data.categories} />
+      <DailyTrends days={data.grafikHarian} />
       <TopLists topMitra={data.topMitra} topBarang={data.topBarang} />
       <LatestTransactions transactions={data.transaksiTerbaru} />
     </div>

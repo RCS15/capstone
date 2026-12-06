@@ -152,6 +152,34 @@ function getTopPartners(transactions) {
     .slice(0, 5);
 }
 
+function getDailyTrends(transactions, month) {
+  const [year, monthNumber] = month.split('-').map(Number);
+  const daysInMonth = new Date(Date.UTC(year, monthNumber, 0)).getUTCDate();
+  const days = Array.from({ length: daysInMonth }, (_, index) => {
+    const tanggal = `${month}-${String(index + 1).padStart(2, '0')}`;
+    return {
+      tanggal,
+      villaPendapatan: 0,
+      spaPendapatan: 0,
+      villaBarang: 0,
+      spaBarang: 0,
+    };
+  });
+
+  for (const transaction of transactions) {
+    const kategori = normalizeCustomer(transaction.pelanggan)?.kategori;
+    if (kategori !== 'villa' && kategori !== 'spa') continue;
+
+    const day = days[Number(transaction.tgl_terima.slice(-2)) - 1];
+    if (!day) continue;
+
+    day[`${kategori}Pendapatan`] += Number(transaction.total_keseluruhan) || 0;
+    day[`${kategori}Barang`] += Number(transaction.total_item) || 0;
+  }
+
+  return days;
+}
+
 export async function GET() {
   try {
     const supabase = await createClient();
@@ -219,6 +247,7 @@ export async function GET() {
           ),
         },
         categories,
+        grafikHarian: getDailyTrends(transactions, month),
         topMitra: getTopPartners(transactions),
         topBarang: getTopItems(details),
         transaksiTerbaru: latestTransactions.map((transaction) => ({
