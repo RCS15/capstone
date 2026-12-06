@@ -1,16 +1,31 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, Plus, Trash2 } from "lucide-react";
+import {
+  Building2,
+  Camera,
+  FileImage,
+  MapPin,
+  Package,
+  Phone,
+  Plus,
+  RotateCcw,
+  Search,
+  Sparkles,
+  Trash2,
+  Upload,
+} from "lucide-react";
 import { apiRequest, apiRequestAll } from "@/lib/api";
 
-const card = "rounded-xl bg-white p-5";
+const card =
+  "rounded-xl border border-[#e3e9f4] bg-white shadow-[0_2px_8px_rgba(15,39,71,0.04)]";
 const label =
-  "mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-navy-600";
+  "mb-1.5 block text-xs font-semibold text-navy-600";
 const field =
-  "w-full rounded-lg border border-line bg-surface px-3.5 py-2.5 text-sm outline-none focus:border-ink focus:ring-2 focus:ring-ink/15";
+  "w-full rounded-lg border border-line bg-white px-3.5 py-2.5 text-sm text-ink outline-none focus:border-ink focus:ring-2 focus:ring-ink/15";
 
 function baliToday() {
   return new Intl.DateTimeFormat("sv-SE", {
@@ -36,8 +51,11 @@ export default function AddTransactionView() {
     error: "",
   });
   const [customerId, setCustomerId] = useState("");
+  const [customerSearch, setCustomerSearch] = useState("");
   const [receiveDate, setReceiveDate] = useState(baliToday);
   const [deliveryDate, setDeliveryDate] = useState(baliToday);
+  const [inputMode, setInputMode] = useState("manual");
+  const [scanFile, setScanFile] = useState(null);
   const [selectedBarang, setSelectedBarang] = useState("");
   const [items, setItems] = useState([]);
   const [error, setError] = useState("");
@@ -86,6 +104,17 @@ export default function AddTransactionView() {
   const availableGoods = useMemo(
     () => options.goods.filter((barang) => !items.some((item) => item.id_barang === barang.id_barang)),
     [items, options.goods]
+  );
+  const filteredCustomers = useMemo(() => {
+    const query = customerSearch.trim().toLocaleLowerCase("id-ID");
+    return query
+      ? options.customers.filter((customer) =>
+          customer.nama_pelanggan.toLocaleLowerCase("id-ID").includes(query)
+        )
+      : options.customers;
+  }, [customerSearch, options.customers]);
+  const selectedCustomer = options.customers.find(
+    (customer) => customer.id_pelanggan === customerId
   );
   const itemCount = items.reduce(
     (total, item) => total + item.jumlah_reguler + item.jumlah_spotting,
@@ -139,6 +168,44 @@ export default function AddTransactionView() {
     setSuccess("");
   }
 
+  function chooseScanImage(event) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      setError("Pilih file gambar nota.");
+      return;
+    }
+
+    setScanFile({
+      file,
+      preview: URL.createObjectURL(file),
+    });
+    setError("");
+    setSuccess("");
+  }
+
+  useEffect(
+    () => () => {
+      if (scanFile?.preview) URL.revokeObjectURL(scanFile.preview);
+    },
+    [scanFile]
+  );
+
+  function resetForm() {
+    const today = baliToday();
+    setCustomerId("");
+    setCustomerSearch("");
+    setReceiveDate(today);
+    setDeliveryDate(today);
+    setInputMode("manual");
+    setScanFile(null);
+    setSelectedBarang("");
+    setItems([]);
+    setError("");
+    setSuccess("");
+  }
+
   async function saveTransaction(event) {
     event.preventDefault();
     setError("");
@@ -183,7 +250,10 @@ export default function AddTransactionView() {
       setSuccess(result.message || "Transaksi berhasil dibuat.");
       setItems([]);
       setCustomerId("");
+      setCustomerSearch("");
       setSelectedBarang("");
+      setInputMode("manual");
+      setScanFile(null);
       router.refresh();
     } catch (saveError) {
       setError(saveError.message || "Gagal menyimpan transaksi.");
@@ -227,253 +297,59 @@ export default function AddTransactionView() {
   }
 
   return (
-    <form onSubmit={saveTransaction} className="space-y-6 p-4 lg:p-8">
-      <header className="flex flex-col gap-3">
-        <Link
-          href="/transaksi"
-          className="inline-flex w-fit items-center gap-1.5 text-sm font-medium text-navy-600 hover:text-ink"
-        >
-          <ArrowLeft className="h-4 w-4" aria-hidden />
-          Kembali ke transaksi
-        </Link>
+    <form
+      onSubmit={saveTransaction}
+      className="space-y-4 bg-[#f0f3ff] p-3 lg:p-5"
+    >
+      <header className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
         <div>
-          <h1 className="text-2xl font-bold text-ink lg:text-3xl">
-            Tambah Transaksi
+          <Link
+            href="/transaksi"
+            className="text-xs font-medium text-navy-600 hover:text-ink"
+          >
+            Operasional <span className="text-navy-400">/</span> Data Transaksi
+          </Link>
+          <h1 className="mt-1 text-2xl font-bold text-[#123d55] lg:text-3xl">
+            Tambah Transaksi Laundry Baru
           </h1>
-          <p className="mt-1 text-sm text-navy-600">
-            Buat nota dengan memilih pelanggan dan barang dari database.
+          <p className="mt-1 max-w-2xl text-sm text-navy-600">
+            Input nota secara manual atau siapkan foto nota untuk alur Scan Nota
+            (AI).
           </p>
+        </div>
+        <div
+          role="group"
+          aria-label="Metode input transaksi"
+          className="inline-flex w-fit rounded-xl bg-white p-1 shadow-sm"
+        >
+          {[
+            ["manual", "Input Manual"],
+            ["scan", "Scan Nota (AI)"],
+          ].map(([mode, title]) => (
+            <button
+              key={mode}
+              type="button"
+              aria-pressed={inputMode === mode}
+              onClick={() => setInputMode(mode)}
+              className={`rounded-lg px-3 py-2 text-xs font-semibold transition-colors ${
+                inputMode === mode
+                  ? "bg-[#083e56] text-white"
+                  : "text-navy-600 hover:bg-surface"
+              }`}
+            >
+              {mode === "scan" && (
+                <Sparkles className="mr-1 inline h-3.5 w-3.5" aria-hidden />
+              )}
+              {title}
+              {mode === "scan" && (
+                <span className="ml-1.5 rounded-full bg-white/15 px-1.5 py-0.5 text-[9px]">
+                  belum terhubung
+                </span>
+              )}
+            </button>
+          ))}
         </div>
       </header>
-
-      <section className={card} aria-label="Informasi transaksi">
-        <h2 className="text-lg font-bold text-ink">Informasi transaksi</h2>
-        <div className="mt-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-          <div>
-            <label htmlFor="pelanggan" className={label}>
-              Pelanggan *
-            </label>
-            <select
-              id="pelanggan"
-              required
-              value={customerId}
-              onChange={(event) => {
-                setCustomerId(event.target.value);
-                setError("");
-              }}
-              className={field}
-            >
-              <option value="">Pilih pelanggan</option>
-              {options.customers.map((customer) => (
-                <option
-                  key={customer.id_pelanggan}
-                  value={customer.id_pelanggan}
-                >
-                  {customer.nama_pelanggan} — {getCategoryLabel(customer.kategori)}
-                </option>
-              ))}
-            </select>
-            {!options.customers.length && (
-              <p className="mt-2 text-xs text-navy-600">
-                Belum ada pelanggan.{" "}
-                <Link href="/pelanggan" className="font-semibold underline">
-                  Tambahkan pelanggan
-                </Link>
-              </p>
-            )}
-          </div>
-          <div>
-            <label htmlFor="tgl-terima" className={label}>
-              Tanggal terima *
-            </label>
-            <input
-              id="tgl-terima"
-              required
-              type="date"
-              value={receiveDate}
-              max={deliveryDate || undefined}
-              onChange={(event) => {
-                setReceiveDate(event.target.value);
-                setError("");
-              }}
-              className={field}
-            />
-          </div>
-          <div>
-            <label htmlFor="tgl-kirim" className={label}>
-              Tanggal kirim *
-            </label>
-            <input
-              id="tgl-kirim"
-              required
-              type="date"
-              value={deliveryDate}
-              min={receiveDate || undefined}
-              onChange={(event) => {
-                setDeliveryDate(event.target.value);
-                setError("");
-              }}
-              className={field}
-            />
-          </div>
-        </div>
-      </section>
-
-      <section className={card} aria-label="Detail barang transaksi">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="text-lg font-bold text-ink">Detail barang</h2>
-            <p className="mt-1 text-sm text-navy-600">
-              Jumlah dan tarif mengikuti daftar barang aktif.
-            </p>
-          </div>
-          <div className="flex w-full gap-2 sm:w-auto">
-            <select
-              aria-label="Pilih barang"
-              value={selectedBarang}
-              onChange={(event) => setSelectedBarang(event.target.value)}
-              className={`${field} min-w-0 flex-1 sm:w-64`}
-            >
-              <option value="">Pilih barang</option>
-              {availableGoods.map((barang) => (
-                <option key={barang.id_barang} value={barang.id_barang}>
-                  {barang.nama_barang}
-                </option>
-              ))}
-            </select>
-            <button
-              type="button"
-              onClick={addItem}
-              disabled={!availableGoods.length}
-              className="inline-flex shrink-0 items-center gap-2 rounded-lg bg-ink px-3 py-2.5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              <Plus className="h-4 w-4" aria-hidden />
-              Tambah
-            </button>
-          </div>
-        </div>
-
-        {!options.goods.length && (
-          <p className="mt-4 rounded-lg bg-surface p-3 text-sm text-navy-600">
-            Belum ada barang aktif.{" "}
-            <Link href="/katalog" className="font-semibold underline">
-              Buka katalog barang
-            </Link>
-          </p>
-        )}
-
-        <div className="mt-4 overflow-x-auto">
-          <table className="w-full min-w-[760px] text-left text-sm">
-            <thead className="bg-surface text-xs uppercase tracking-wide text-navy-600">
-              <tr>
-                {[
-                  "Nama barang",
-                  "Jumlah reguler",
-                  "Jumlah spotting",
-                  "Harga reguler",
-                  "Harga spotting",
-                  "Subtotal",
-                  "Aksi",
-                ].map((heading) => (
-                  <th key={heading} scope="col" className="px-3 py-3 font-semibold">
-                    {heading}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-line">
-              {items.map((item) => (
-                <tr key={item.id_barang}>
-                  <td className="px-3 py-3 font-semibold text-ink">
-                    {item.nama_barang}
-                  </td>
-                  <td className="px-3 py-3">
-                    <input
-                      type="number"
-                      min={0}
-                      step={1}
-                      aria-label={`Jumlah reguler ${item.nama_barang}`}
-                      value={item.jumlah_reguler}
-                      onChange={(event) =>
-                        changeQuantity(
-                          item.id_barang,
-                          "jumlah_reguler",
-                          event.target.value
-                        )
-                      }
-                      className={`${field} w-24 text-center`}
-                    />
-                  </td>
-                  <td className="px-3 py-3">
-                    <input
-                      type="number"
-                      min={0}
-                      step={1}
-                      aria-label={`Jumlah spotting ${item.nama_barang}`}
-                      value={item.jumlah_spotting}
-                      onChange={(event) =>
-                        changeQuantity(
-                          item.id_barang,
-                          "jumlah_spotting",
-                          event.target.value
-                        )
-                      }
-                      className={`${field} w-24 text-center`}
-                    />
-                  </td>
-                  <td className="whitespace-nowrap px-3 py-3">
-                    {formatRupiah(item.harga_normal)}
-                  </td>
-                  <td className="whitespace-nowrap px-3 py-3">
-                    {formatRupiah(item.harga_spotting)}
-                  </td>
-                  <td className="whitespace-nowrap px-3 py-3 font-semibold text-ink">
-                    {formatRupiah(
-                      item.jumlah_reguler * item.harga_normal +
-                        item.jumlah_spotting * item.harga_spotting
-                    )}
-                  </td>
-                  <td className="px-3 py-3">
-                    <button
-                      type="button"
-                      aria-label={`Hapus ${item.nama_barang}`}
-                      onClick={() => {
-                        setItems((current) =>
-                          current.filter(
-                            (currentItem) =>
-                              currentItem.id_barang !== item.id_barang
-                          )
-                        );
-                        setSuccess("");
-                      }}
-                      className="rounded-lg p-2 text-navy-600 hover:bg-red-50 hover:text-danger"
-                    >
-                      <Trash2 className="h-4 w-4" aria-hidden />
-                    </button>
-                  </td>
-                </tr>
-              ))}
-              {!items.length && (
-                <tr>
-                  <td colSpan={7} className="px-4 py-10 text-center text-navy-600">
-                    Belum ada barang di detail transaksi.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4">
-          <p className="text-sm text-navy-600">
-            Total item: <b className="text-ink">{itemCount}</b>
-          </p>
-          <p className="text-sm text-navy-600">
-            Perkiraan total:{" "}
-            <b className="text-lg text-ink">{formatRupiah(estimatedTotal)}</b>
-          </p>
-        </div>
-      </section>
 
       {error && (
         <p role="alert" className="rounded-lg bg-red-50 px-4 py-3 text-sm text-danger">
@@ -488,20 +364,458 @@ export default function AddTransactionView() {
           </Link>
         </p>
       )}
-      <div className="flex justify-end">
-        <button
-          type="submit"
-          disabled={
-            saving ||
-            !customerId ||
-            !items.length ||
-            !options.customers.length ||
-            !options.goods.length
-          }
-          className="inline-flex items-center gap-2 rounded-xl bg-ink px-5 py-3 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          {saving ? "Menyimpan transaksi..." : "Simpan transaksi"}
-        </button>
+
+      <div className="grid gap-4 xl:grid-cols-[minmax(0,1.65fr)_minmax(300px,0.8fr)]">
+        <div className="space-y-4">
+          {inputMode === "scan" && (
+            <section className={`${card} p-4 lg:p-5`} aria-label="Scan nota fisik">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <h2 className="flex items-center gap-2 font-bold text-[#123d55]">
+                    <FileImage className="h-4 w-4 text-[#087a83]" aria-hidden />
+                    Pindai Bon / Nota Fisik
+                  </h2>
+                  <p className="mt-1 text-xs text-navy-600">
+                    Pilih foto nota untuk pratinjau sebelum modul OCR tersedia.
+                  </p>
+                </div>
+                <span className="rounded-full bg-[#f0f3ff] px-2.5 py-1 text-[10px] font-semibold text-navy-600">
+                  AI belum terhubung
+                </span>
+              </div>
+
+              <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(0,1.2fr)_minmax(220px,0.8fr)]">
+                <div className="grid min-h-56 place-items-center overflow-hidden rounded-xl border border-dashed border-[#cbd6eb] bg-[#f0f3ff] p-4">
+                  {scanFile ? (
+                    <div className="w-full">
+                      <Image
+                        src={scanFile.preview}
+                        alt="Pratinjau foto nota"
+                        width={720}
+                        height={480}
+                        unoptimized
+                        className="mx-auto max-h-64 w-full object-contain"
+                      />
+                      <p className="mt-2 truncate text-center text-xs text-navy-600">
+                        {scanFile.file.name}
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="text-center">
+                      <span className="mx-auto grid h-12 w-12 place-items-center rounded-full bg-white text-[#087a83] shadow-sm">
+                        <Camera className="h-6 w-6" aria-hidden />
+                      </span>
+                      <p className="mt-3 font-semibold text-[#123d55]">
+                        Unggah foto nota fisik
+                      </p>
+                      <p className="mt-1 text-xs text-navy-600">
+                        Format gambar yang didukung browser.
+                      </p>
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex flex-col justify-center gap-2">
+                  <label className="inline-flex cursor-pointer items-center justify-center gap-2 rounded-lg bg-[#083e56] px-4 py-2.5 text-sm font-semibold text-white">
+                    <Upload className="h-4 w-4" aria-hidden />
+                    Unggah Foto Nota
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={chooseScanImage}
+                      className="sr-only"
+                    />
+                  </label>
+                  <label className="inline-flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-line bg-white px-4 py-2.5 text-sm font-semibold text-[#123d55]">
+                    <Camera className="h-4 w-4" aria-hidden />
+                    Buka Kamera Langsung
+                    <input
+                      type="file"
+                      accept="image/*"
+                      capture="environment"
+                      onChange={chooseScanImage}
+                      className="sr-only"
+                    />
+                  </label>
+                  {scanFile && (
+                    <button
+                      type="button"
+                      onClick={() => setScanFile(null)}
+                      className="text-xs font-medium text-navy-600 underline"
+                    >
+                      Hapus foto
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <p className="mt-3 rounded-lg bg-[#edf6ff] px-3 py-2.5 text-xs text-navy-600">
+                Foto hanya ditampilkan sebagai pratinjau lokal. Belum ada endpoint
+                OCR/klasifikasi di repo, jadi hasil scan tidak dibuat atau dikirim.
+                Gunakan Input Manual untuk mengisi transaksi.
+              </p>
+            </section>
+          )}
+
+          <section className={`${card} overflow-hidden`} aria-label="Daftar item cucian">
+            <div className="flex flex-wrap items-center justify-between gap-3 p-4 lg:px-5">
+              <div>
+                <h2 className="font-bold text-[#123d55]">Daftar Item Cucian</h2>
+                <p className="mt-1 text-xs text-navy-600">
+                  Tarif berasal dari katalog barang aktif.
+                </p>
+              </div>
+              <span className="rounded-full bg-[#f0f3ff] px-2.5 py-1 text-xs font-semibold text-navy-600">
+                {items.length} item terdaftar
+              </span>
+            </div>
+
+            <div className="flex flex-col gap-2 px-4 pb-4 sm:flex-row lg:px-5">
+              <label className="min-w-0 flex-1">
+                <span className="sr-only">Pilih barang aktif</span>
+                <select
+                  aria-label="Pilih barang aktif"
+                  value={selectedBarang}
+                  onChange={(event) => setSelectedBarang(event.target.value)}
+                  className={field}
+                >
+                  <option value="">Pilih barang dari katalog</option>
+                  {availableGoods.map((barang) => (
+                    <option key={barang.id_barang} value={barang.id_barang}>
+                      {barang.nama_barang}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button
+                type="button"
+                onClick={addItem}
+                disabled={!availableGoods.length}
+                className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#083e56] px-4 py-2.5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <Plus className="h-4 w-4" aria-hidden />
+                Tambah Item Manual
+              </button>
+            </div>
+
+            {!options.goods.length && (
+              <p className="mx-4 mb-4 rounded-lg bg-[#f0f3ff] p-3 text-sm text-navy-600 lg:mx-5">
+                Belum ada barang aktif.{" "}
+                <Link href="/katalog" className="font-semibold underline">
+                  Buka katalog barang
+                </Link>
+              </p>
+            )}
+            {options.goods.length > 0 && !availableGoods.length && (
+              <p className="mx-4 mb-4 text-xs text-navy-600 lg:mx-5">
+                Semua barang aktif sudah ditambahkan.
+              </p>
+            )}
+
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[760px] text-left text-sm">
+                <thead className="bg-[#f2f4ff] text-[10px] uppercase tracking-wide text-navy-600">
+                  <tr>
+                    {[
+                      "#",
+                      "Nama item / layanan",
+                      "Jumlah reguler",
+                      "Jumlah spotting",
+                      "Tarif satuan",
+                      "Subtotal",
+                      "Aksi",
+                    ].map((heading) => (
+                      <th key={heading} scope="col" className="px-3 py-3 font-semibold">
+                        {heading}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-line">
+                  {items.map((item, index) => (
+                    <tr key={item.id_barang}>
+                      <td className="px-3 py-3 text-xs text-navy-600">
+                        {String(index + 1).padStart(2, "0")}
+                      </td>
+                      <td className="px-3 py-3 font-semibold text-[#123d55]">
+                        {item.nama_barang}
+                      </td>
+                      <td className="px-3 py-3">
+                        <input
+                          type="number"
+                          min={0}
+                          step={1}
+                          aria-label={`Jumlah reguler ${item.nama_barang}`}
+                          value={item.jumlah_reguler}
+                          onChange={(event) =>
+                            changeQuantity(
+                              item.id_barang,
+                              "jumlah_reguler",
+                              event.target.value
+                            )
+                          }
+                          className={`${field} w-24 text-center`}
+                        />
+                      </td>
+                      <td className="px-3 py-3">
+                        <input
+                          type="number"
+                          min={0}
+                          step={1}
+                          aria-label={`Jumlah spotting ${item.nama_barang}`}
+                          value={item.jumlah_spotting}
+                          onChange={(event) =>
+                            changeQuantity(
+                              item.id_barang,
+                              "jumlah_spotting",
+                              event.target.value
+                            )
+                          }
+                          className={`${field} w-24 text-center`}
+                        />
+                      </td>
+                      <td className="w-36 whitespace-nowrap px-2 py-2 text-[11px]">
+                        <div className="grid gap-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[10px] text-navy-400">Reg.</span>
+                            <span className="font-medium text-navy-600">
+                              {formatRupiah(item.harga_normal)}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[10px] text-navy-400">Spot.</span>
+                            <span className="font-medium text-navy-600">
+                              {formatRupiah(item.harga_spotting)}
+                            </span>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-3 font-semibold text-[#123d55]">
+                        {formatRupiah(
+                          item.jumlah_reguler * item.harga_normal +
+                            item.jumlah_spotting * item.harga_spotting
+                        )}
+                      </td>
+                      <td className="px-3 py-3">
+                        <button
+                          type="button"
+                          aria-label={`Hapus ${item.nama_barang}`}
+                          onClick={() => {
+                            setItems((current) =>
+                              current.filter(
+                                (currentItem) =>
+                                  currentItem.id_barang !== item.id_barang
+                              )
+                            );
+                            setSuccess("");
+                          }}
+                          className="rounded-lg p-2 text-navy-600 hover:bg-red-50 hover:text-danger"
+                        >
+                          <Trash2 className="h-4 w-4" aria-hidden />
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                  {!items.length && (
+                    <tr>
+                      <td colSpan={7} className="px-4 py-12 text-center">
+                        <Package className="mx-auto h-8 w-8 text-navy-400" aria-hidden />
+                        <p className="mt-2 font-semibold text-[#123d55]">
+                          Belum ada item layanan yang ditambahkan
+                        </p>
+                        <p className="mt-1 text-xs text-navy-600">
+                          Pilih barang dari katalog untuk mulai menghitung biaya.
+                        </p>
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+            <div className="border-t border-line px-4 py-3 text-xs text-navy-600 lg:px-5">
+              Periksa jumlah dan tarif katalog sebelum menyimpan transaksi.
+            </div>
+          </section>
+        </div>
+
+        <aside className="space-y-4">
+          <section className={`${card} p-4 lg:p-5`} aria-label="Profil pelanggan">
+            <div className="flex items-center gap-2">
+              <Building2 className="h-4 w-4 text-[#087a83]" aria-hidden />
+              <h2 className="font-bold text-[#123d55]">Profil Pelanggan</h2>
+            </div>
+            <label className="relative mt-3 block">
+              <span className="sr-only">Cari nama pelanggan</span>
+              <Search
+                className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-navy-400"
+                aria-hidden
+              />
+              <input
+                type="search"
+                value={customerSearch}
+                onChange={(event) => setCustomerSearch(event.target.value)}
+                placeholder="Cari villa, spa, atau pelanggan"
+                className="w-full rounded-lg border border-line bg-[#f0f3ff] py-2.5 pl-9 pr-3 text-sm outline-none focus:ring-2 focus:ring-ink/15"
+              />
+            </label>
+            <label htmlFor="pelanggan" className={`${label} mt-3`}>
+              Pilih pelanggan *
+            </label>
+            <select
+              id="pelanggan"
+              required
+              value={customerId}
+              onChange={(event) => {
+                setCustomerId(event.target.value);
+                setError("");
+              }}
+              className={field}
+            >
+              <option value="">Pilih pelanggan</option>
+              {filteredCustomers.map((customer) => (
+                <option
+                  key={customer.id_pelanggan}
+                  value={customer.id_pelanggan}
+                >
+                  {customer.nama_pelanggan} — {getCategoryLabel(customer.kategori)}
+                </option>
+              ))}
+            </select>
+            {!options.customers.length && (
+              <p className="mt-2 text-xs text-navy-600">
+                Belum ada pelanggan.{" "}
+                <Link href="/pelanggan" className="font-semibold underline">
+                  Buka data pelanggan
+                </Link>
+              </p>
+            )}
+            {!!options.customers.length && !filteredCustomers.length && (
+              <p className="mt-2 text-xs text-navy-600">
+                Tidak ada pelanggan yang cocok dengan pencarian.
+              </p>
+            )}
+            {selectedCustomer && (
+              <div className="mt-3 rounded-lg bg-[#f0f3ff] p-3">
+                <p className="text-sm font-bold text-[#123d55]">
+                  {selectedCustomer.nama_pelanggan}
+                </p>
+                <p className="mt-1 text-xs font-medium text-[#087a83]">
+                  {getCategoryLabel(selectedCustomer.kategori)}
+                </p>
+                {selectedCustomer.alamat && (
+                  <p className="mt-2 flex items-start gap-1.5 text-xs text-navy-600">
+                    <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
+                    {selectedCustomer.alamat}
+                  </p>
+                )}
+                {selectedCustomer.no_telepon && (
+                  <p className="mt-1.5 flex items-center gap-1.5 text-xs text-navy-600">
+                    <Phone className="h-3.5 w-3.5" aria-hidden />
+                    {selectedCustomer.no_telepon}
+                  </p>
+                )}
+              </div>
+            )}
+
+            <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-1">
+              <div>
+                <label htmlFor="tgl-terima" className={label}>
+                  Tanggal &amp; waktu terima *
+                </label>
+                <input
+                  id="tgl-terima"
+                  required
+                  type="date"
+                  value={receiveDate}
+                  max={deliveryDate || undefined}
+                  onChange={(event) => {
+                    setReceiveDate(event.target.value);
+                    setError("");
+                  }}
+                  className={field}
+                />
+              </div>
+              <div>
+                <label htmlFor="tgl-kirim" className={label}>
+                  Tanggal kirim *
+                </label>
+                <input
+                  id="tgl-kirim"
+                  required
+                  type="date"
+                  value={deliveryDate}
+                  min={receiveDate || undefined}
+                  onChange={(event) => {
+                    setDeliveryDate(event.target.value);
+                    setError("");
+                  }}
+                  className={field}
+                />
+              </div>
+            </div>
+
+            <p className="mt-4 rounded-lg bg-amber-50 p-3 text-xs text-amber-800">
+              Catatan transaksi belum dapat disimpan. Endpoint saat ini belum
+              menerima field `catatan_transaksi`.
+            </p>
+          </section>
+
+          <section className={`${card} p-4 lg:p-5`} aria-label="Ringkasan transaksi">
+            <div className="flex items-center justify-between">
+              <h2 className="font-bold text-[#123d55]">Rincian Perhitungan</h2>
+              <span className="rounded bg-[#e8f4f7] px-2 py-1 text-[10px] font-semibold text-[#087a83]">
+                IDR
+              </span>
+            </div>
+            <dl className="mt-4 space-y-3 text-sm">
+              <div className="flex justify-between gap-3">
+                <dt className="text-navy-600">Total kuantitas</dt>
+                <dd className="font-semibold text-[#123d55]">
+                  {itemCount.toLocaleString("id-ID")} pcs
+                </dd>
+              </div>
+              <div className="flex justify-between gap-3">
+                <dt className="text-navy-600">Subtotal transaksi</dt>
+                <dd className="font-semibold text-[#123d55]">
+                  {formatRupiah(estimatedTotal)}
+                </dd>
+              </div>
+            </dl>
+            <div className="mt-4 rounded-xl bg-[#062f46] p-4 text-white">
+              <p className="text-[10px] font-semibold uppercase tracking-wide text-white/70">
+                Estimasi total transaksi
+              </p>
+              <p className="mt-1 text-2xl font-bold">
+                {formatRupiah(estimatedTotal)}
+              </p>
+              <p className="mt-1 text-[10px] text-white/70">
+                Tarif final dihitung backend dari katalog aktif.
+              </p>
+            </div>
+            <button
+              type="submit"
+              disabled={
+                saving ||
+                !customerId ||
+                !items.length ||
+                !options.customers.length ||
+                !options.goods.length
+              }
+              className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-[#083e56] px-4 py-3 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {saving ? "Menyimpan transaksi..." : "Simpan Transaksi"}
+            </button>
+            <button
+              type="button"
+              onClick={resetForm}
+              disabled={saving}
+              className="mt-2 inline-flex w-full items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-xs font-medium text-navy-600 hover:bg-[#f0f3ff] disabled:opacity-50"
+            >
+              <RotateCcw className="h-3.5 w-3.5" aria-hidden />
+              Reset Formulir
+            </button>
+          </section>
+        </aside>
       </div>
     </form>
   );
