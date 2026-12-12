@@ -9,17 +9,22 @@ from fastapi import FastAPI, UploadFile, File, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from dotenv import load_dotenv
 import google.generativeai as genai
-from google.api_core.exceptions import ResourceExhausted
 from PIL import Image, ImageOps, ImageEnhance
 from rapidocr_onnxruntime import RapidOCR
+from langfuse import Langfuse
 
 # 1. Konfigurasi Environment & API Key
-load_dotenv()
-api_key = os.getenv("GEMINI_API_KEY")
+load_dotenv(override=True)
+api_key = (os.getenv("GEMINI_API_KEY") or "").strip().strip('"').strip("'")
 if not api_key:
     raise ValueError("GEMINI_API_KEY belum diisi di dalam file .env!")
 
 genai.configure(api_key=api_key)
+
+# Inisialisasi Langfuse (aman jika key belum diisi di laptop rekan tim)
+langfuse_client = None
+if os.getenv("LANGFUSE_PUBLIC_KEY") and os.getenv("LANGFUSE_SECRET_KEY"):
+    langfuse_client = Langfuse()
 
 # 2. Muat Custom Model (.pkl), Kamus Tarif (.json), & Mesin OCR Lokal (Cadangan Offline)
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -211,7 +216,7 @@ def ekstrak_dengan_local_ocr(image_bytes: bytes) -> dict:
     }
 
 
-def panggil_gemini_ocr(prompt: str, image_part: dict) -> str:
+def panggil_gemini_ocr(prompt: str, image_part: dict) -> tuple[str, str, dict]:
     """Panggil Gemini Vision dengan auto-fallback ke model flash cadangan."""
     kandidat_model = [
         "gemini-2.5-flash",
@@ -239,7 +244,15 @@ def panggil_gemini_ocr(prompt: str, image_part: dict) -> str:
                 [prompt, image_part],
                 request_options={"retry": None, "timeout": 20}
             )
-            return response.text.strip()
+            usage_meta = getattr(response, "usage_metadata", None)
+            usage_dict = {}
+            if usage_meta:
+                usage_dict = {
+                    "input": getattr(usage_meta, "prompt_token_count", 0) or 0,
+                    "output": getattr(usage_meta, "candidates_token_count", 0) or 0,
+                    "total": getattr(usage_meta, "total_token_count", 0) or 0,
+                }
+            return response.text.strip(), nama_model, usage_dict
         except Exception as e:
             error_terakhir = e
             continue
@@ -251,8 +264,31 @@ def panggil_gemini_ocr(prompt: str, image_part: dict) -> str:
 def read_root():
     return {
         "status": "ok",
-        "message": "Server Dual AI (Gemini OCR + Offline RapidOCR Fallback + Linear SVM) Bali Puspa Laundry aktif!"
+        "message": "Server Dual AI (Gemini OCR + Offline RapidOCR Fallback + Linear SVM) Bali Puspa Laundry aktif!",
+        "observability": "langfuse-enabled" if langfuse_client else "langfuse-disabled"
     }
+
+
+def _start_obs(parent_or_client, **kwargs):
+    """Mulai observation Langfuse secara aman tanpa mengganggu pipeline utama."""
+    if not parent_or_client:
+        return None
+    try:
+        return parent_or_client.start_observation(**kwargs)
+    except Exception:
+        return None
+
+
+def _end_obs(obs, **update_kwargs):
+    """Perbarui dan tutup observation Langfuse secara aman."""
+    if not obs:
+        return
+    try:
+        if update_kwargs:
+            obs.update(**update_kwargs)
+        obs.end()
+    except Exception:
+        pass
 
 
 @app.post("/api/v1/scan-nota")
@@ -263,9 +299,25 @@ async def scan_nota(file: UploadFile = File(...)):
             detail="Format file tidak valid. Harap unggah foto nota (JPG/PNG)."
         )
 
+    root_span = _start_obs(
+        langfuse_client,
+        name="scan-nota-pipeline",
+        as_type="span",
+        input={"filename": file.filename, "content_type": file.content_type},
+    )
+
     try:
         image_bytes = await file.read()
-        image_part = preprocess_image(image_bytes)
+
+        # Tahap 1: Preprocessing Gambar
+        span_preprocess = _start_obs(root_span, name="1-preprocess-image", as_type="span")
+        try:
+            image_part = preprocess_image(image_bytes)
+        finally:
+            _end_obs(
+                span_preprocess,
+                output={"compressed_bytes": len(image_part["data"])} if "image_part" in locals() else None,
+            )
 
         prompt = """
         Kamu adalah asisten pencatat nota untuk usaha 'Bali Puspa Laundry'.
@@ -289,82 +341,138 @@ async def scan_nota(file: UploadFile = File(...)):
         }
         """
 
+        # Tahap 2: Ekstraksi OCR (Gemini Vision + Fallback Offline RapidOCR)
         engine_dipakai = "gemini-vision"
+        gen_ocr = _start_obs(
+            root_span,
+            name="2-gemini-vision-ocr",
+            as_type="generation",
+            input=prompt.strip(),
+        )
         try:
-            raw_text = panggil_gemini_ocr(prompt, image_part)
+            raw_text, model_terpakai, usage_dict = panggil_gemini_ocr(prompt, image_part)
             if raw_text.startswith("```"):
                 raw_text = raw_text.strip("`").replace("json", "", 1).strip()
             hasil_ocr = json.loads(raw_text)
-        except Exception:
-            # Jika Gemini 503/429/timeout/offline, otomatis beralih ke OCR lokal tanpa gagal
-            engine_dipakai = "local-ocr-fallback"
-            hasil_ocr = ekstrak_dengan_local_ocr(image_bytes)
-
-        nama_resmi_pelanggan, segmen_tarif = deteksi_pelanggan(
-            hasil_ocr.get("nama_pelanggan"),
-            hasil_ocr.get("kategori_pelanggan")
-        )
-        kategori_db = konversi_kategori_db(nama_resmi_pelanggan, segmen_tarif)
-
-        tgl_terima = hasil_ocr.get("tgl_terima")
-        tgl_kirim = hasil_ocr.get("tgl_kirim")
-        if tgl_terima and tgl_kirim and tgl_kirim < tgl_terima:
-            tgl_kirim = None
-
-        daftar_tarif_segmen = master_tarif["tarif"].get(segmen_tarif, {})
-        items_terproses = []
-        total_item = 0
-        total_keseluruhan = 0
-
-        for item in hasil_ocr.get("items", []):
-            teks_asli = str(item.get("teks_asli") or "").strip()
-            if not teks_asli:
-                continue
-
-            qty_reguler = max(0, int(item.get("qty_reguler") or 0))
-            qty_spotting = max(0, int(item.get("qty_spotting") or 0))
-            if (qty_reguler + qty_spotting) <= 0:
-                continue
-
-            fitur_input = f"{segmen_tarif} | {teks_asli}".upper()
-            nama_barang_resmi = str(model_klasifikasi.predict([fitur_input])[0])
-
-            info_harga = daftar_tarif_segmen.get(
-                nama_barang_resmi,
-                {"harga_normal": 0, "harga_spotting": 0}
+            _end_obs(
+                gen_ocr,
+                model=model_terpakai,
+                output=raw_text,
+                usage_details=usage_dict or None,
             )
-            harga_normal = info_harga["harga_normal"]
-            harga_spotting = info_harga["harga_spotting"]
-            total_harga_barang = (qty_reguler * harga_normal) + (qty_spotting * harga_spotting)
+        except Exception as err_gemini:
+            _end_obs(gen_ocr, level="WARNING", status_message=str(err_gemini))
+            engine_dipakai = "local-ocr-fallback"
+            span_fallback = _start_obs(root_span, name="2b-local-ocr-fallback", as_type="span")
+            try:
+                hasil_ocr = ekstrak_dengan_local_ocr(image_bytes)
+                _end_obs(span_fallback, output=hasil_ocr)
+            except Exception:
+                _end_obs(span_fallback)
+                raise
 
-            total_item += (qty_reguler + qty_spotting)
-            total_keseluruhan += total_harga_barang
+        # Tahap 3: Klasifikasi Custom Model Linear SVM & Hitung Tarif
+        span_svm = _start_obs(root_span, name="3-linear-svm-klasifikasi", as_type="span")
+        try:
+            nama_resmi_pelanggan, segmen_tarif = deteksi_pelanggan(
+                hasil_ocr.get("nama_pelanggan"),
+                hasil_ocr.get("kategori_pelanggan")
+            )
+            kategori_db = konversi_kategori_db(nama_resmi_pelanggan, segmen_tarif)
 
-            items_terproses.append({
-                "teks_asli": teks_asli,
-                "nama_barang": nama_barang_resmi,
-                "jumlah_reguler": qty_reguler,
-                "harga_normal": harga_normal,
-                "jumlah_spotting": qty_spotting,
-                "harga_spotting": harga_spotting,
-                "total_harga_barang": total_harga_barang
-            })
+            tgl_terima = hasil_ocr.get("tgl_terima")
+            tgl_kirim = hasil_ocr.get("tgl_kirim")
+            if tgl_terima and tgl_kirim and tgl_kirim < tgl_terima:
+                tgl_kirim = None
 
-        return {
-            "status": "success",
-            "ocr_engine": engine_dipakai,
-            "data": {
-                "kategori": kategori_db,
-                "nama_pelanggan": nama_resmi_pelanggan,
-                "tgl_terima": tgl_terima,
-                "tgl_kirim": tgl_kirim,
-                "total_item": total_item,
-                "total_keseluruhan": total_keseluruhan,
-                "items": items_terproses
+            daftar_tarif_segmen = master_tarif["tarif"].get(segmen_tarif, {})
+            items_terproses = []
+            total_item = 0
+            total_keseluruhan = 0
+
+            for item in hasil_ocr.get("items", []):
+                teks_asli = str(item.get("teks_asli") or "").strip()
+                if not teks_asli:
+                    continue
+
+                qty_reguler = max(0, int(item.get("qty_reguler") or 0))
+                qty_spotting = max(0, int(item.get("qty_spotting") or 0))
+                if (qty_reguler + qty_spotting) <= 0:
+                    continue
+
+                fitur_input = f"{segmen_tarif} | {teks_asli}".upper()
+                nama_barang_resmi = str(model_klasifikasi.predict([fitur_input])[0])
+
+                info_harga = daftar_tarif_segmen.get(
+                    nama_barang_resmi,
+                    {"harga_normal": 0, "harga_spotting": 0}
+                )
+                harga_normal = info_harga["harga_normal"]
+                harga_spotting = info_harga["harga_spotting"]
+                total_harga_barang = (qty_reguler * harga_normal) + (qty_spotting * harga_spotting)
+
+                total_item += (qty_reguler + qty_spotting)
+                total_keseluruhan += total_harga_barang
+
+                items_terproses.append({
+                    "teks_asli": teks_asli,
+                    "nama_barang": nama_barang_resmi,
+                    "jumlah_reguler": qty_reguler,
+                    "harga_normal": harga_normal,
+                    "jumlah_spotting": qty_spotting,
+                    "harga_spotting": harga_spotting,
+                    "total_harga_barang": total_harga_barang
+                })
+
+            final_response = {
+                "status": "success",
+                "ocr_engine": engine_dipakai,
+                "data": {
+                    "kategori": kategori_db,
+                    "nama_pelanggan": nama_resmi_pelanggan,
+                    "tgl_terima": tgl_terima,
+                    "tgl_kirim": tgl_kirim,
+                    "total_item": total_item,
+                    "total_keseluruhan": total_keseluruhan,
+                    "items": items_terproses
+                }
             }
-        }
+
+            _end_obs(
+                span_svm,
+                output={
+                    "ocr_engine": engine_dipakai,
+                    "segmen": segmen_tarif,
+                    "jumlah_item": len(items_terproses)
+                },
+            )
+        except Exception:
+            _end_obs(span_svm)
+            raise
+
+        if root_span:
+            try:
+                root_span.update(output=final_response)
+            except Exception:
+                pass
+
+        return final_response
 
     except Exception as e:
-         print("Alasan beralih ke fallback:", e)
-         engine_dipakai = "local-ocr-fallback"
-         hasil_ocr = ekstrak_dengan_local_ocr(image_bytes)
+        err_str = str(e)
+        if root_span:
+            try:
+                root_span.update(level="ERROR", status_message=err_str, output={"error": err_str})
+            except Exception:
+                pass
+        raise HTTPException(
+            status_code=400,
+            detail=f"Gagal memproses gambar nota: {err_str}"
+        )
+    finally:
+        _end_obs(root_span)
+        if langfuse_client:
+            try:
+                langfuse_client.flush()
+            except Exception:
+                pass
