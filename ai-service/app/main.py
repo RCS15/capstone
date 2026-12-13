@@ -1,12 +1,15 @@
 import os
 import io
 import re
+import time
 import json
 import difflib
+from typing import Any, Optional
 import joblib
 import numpy as np
-from fastapi import FastAPI, UploadFile, File, HTTPException
+from fastapi import FastAPI, UploadFile, File, HTTPException, Body
 from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, ConfigDict
 from dotenv import load_dotenv
 import google.generativeai as genai
 from PIL import Image, ImageOps, ImageEnhance
@@ -216,8 +219,25 @@ def ekstrak_dengan_local_ocr(image_bytes: bytes) -> dict:
     }
 
 
-def panggil_gemini_ocr(prompt: str, image_part: dict) -> tuple[str, str, dict]:
-    """Panggil Gemini Vision dengan auto-fallback ke model flash cadangan."""
+def _is_transient_gemini_error(err: Exception) -> bool:
+    """Deteksi error sementara 503/504 atau timeout dari API Gemini."""
+    msg = str(err).lower()
+    cls_name = type(err).__name__.lower()
+    markers = (
+        "503", "504", "unavailable", "deadline", "timed out", "timeout",
+        "deadlineexceeded", "serviceunavailable",
+    )
+    return any(m in msg or m in cls_name for m in markers)
+
+
+def _panggil_gemini_json(
+    contents: Any,
+    *,
+    temperature: float = 0.1,
+    timeout: int = 20,
+    max_transient_retries: int = 2,
+) -> tuple[str, str, dict]:
+    """Panggil Gemini dengan structured JSON output, retry ringan 503/504/timeout, dan auto-fallback model flash."""
     kandidat_model = [
         "gemini-2.5-flash",
         "gemini-2.5-flash-lite",
@@ -234,30 +254,51 @@ def panggil_gemini_ocr(prompt: str, image_part: dict) -> tuple[str, str, dict]:
         pass
 
     error_terakhir = None
+    retry_tersisa = max_transient_retries
+    gen_config = genai.types.GenerationConfig(
+        temperature=temperature,
+        response_mime_type="application/json",
+    )
+
     for nama_model in kandidat_model[:4]:
-        try:
-            model = genai.GenerativeModel(
-                nama_model,
-                generation_config={"temperature": 0.1}
-            )
-            response = model.generate_content(
-                [prompt, image_part],
-                request_options={"retry": None, "timeout": 20}
-            )
-            usage_meta = getattr(response, "usage_metadata", None)
-            usage_dict = {}
-            if usage_meta:
-                usage_dict = {
-                    "input": getattr(usage_meta, "prompt_token_count", 0) or 0,
-                    "output": getattr(usage_meta, "candidates_token_count", 0) or 0,
-                    "total": getattr(usage_meta, "total_token_count", 0) or 0,
-                }
-            return response.text.strip(), nama_model, usage_dict
-        except Exception as e:
-            error_terakhir = e
-            continue
+        while True:
+            try:
+                model = genai.GenerativeModel(
+                    nama_model,
+                    generation_config=gen_config,
+                )
+                response = model.generate_content(
+                    contents,
+                    request_options={"retry": None, "timeout": timeout},
+                )
+                usage_meta = getattr(response, "usage_metadata", None)
+                usage_dict = {}
+                if usage_meta:
+                    usage_dict = {
+                        "input": getattr(usage_meta, "prompt_token_count", 0) or 0,
+                        "output": getattr(usage_meta, "candidates_token_count", 0) or 0,
+                        "total": getattr(usage_meta, "total_token_count", 0) or 0,
+                    }
+                return response.text.strip(), nama_model, usage_dict
+            except Exception as e:
+                error_terakhir = e
+                if retry_tersisa > 0 and _is_transient_gemini_error(e):
+                    retry_tersisa -= 1
+                    time.sleep(2)
+                    continue
+                break
 
     raise RuntimeError(f"Gemini tidak tersedia sementara: {error_terakhir}")
+
+
+def panggil_gemini_ocr(prompt: str, image_part: dict) -> tuple[str, str, dict]:
+    """Panggil Gemini Vision dengan structured output JSON, retry ringan, dan auto-fallback ke model flash cadangan."""
+    return _panggil_gemini_json(
+        [prompt, image_part],
+        temperature=0.1,
+        timeout=20,
+        max_transient_retries=2,
+    )
 
 
 @app.get("/")
@@ -351,9 +392,7 @@ async def scan_nota(file: UploadFile = File(...)):
         )
         try:
             raw_text, model_terpakai, usage_dict = panggil_gemini_ocr(prompt, image_part)
-            if raw_text.startswith("```"):
-                raw_text = raw_text.strip("`").replace("json", "", 1).strip()
-            hasil_ocr = json.loads(raw_text)
+            hasil_ocr = _parse_json_response(raw_text)
             _end_obs(
                 gen_ocr,
                 model=model_terpakai,
@@ -468,6 +507,261 @@ async def scan_nota(file: UploadFile = File(...)):
         raise HTTPException(
             status_code=400,
             detail=f"Gagal memproses gambar nota: {err_str}"
+        )
+    finally:
+        _end_obs(root_span)
+        if langfuse_client:
+            try:
+                langfuse_client.flush()
+            except Exception:
+                pass
+
+
+class GenerateInsightRequest(BaseModel):
+    period: Optional[str] = "3 bulan ke depan"
+    raw_data: Optional[str] = None
+    transaction_summary: Optional[Any] = None
+    ds_notes: Optional[str] = None
+
+    model_config = ConfigDict(
+        json_schema_extra={
+            "example": {
+                "period": "3 bulan ke depan",
+                "transaction_summary": {
+                    "total_nota": 1500,
+                    "segmen_utama": {"VILLA": 995, "SPA": 505},
+                    "sla_rata_rata_hari": 2,
+                    "kenaikan_omzet_nataru_persen": 10.68,
+                    "layanan_spotting": {
+                        "porsi_volume_persen": 6.71,
+                        "kontribusi_omzet_persen": 12.64,
+                    },
+                    "top_items": ["FACE TOWEL", "BATH TOWEL", "BAD PAD SINGLE"],
+                },
+                "raw_data": "Mitra utama berasal dari segmen Villa dan SPA di Bali dengan rata-rata penyelesaian 2 hari.",
+                "ds_notes": "Fokuskan retensi mitra B2B untuk mencegah churn pasca-Nataru serta dorong upselling layanan Spotting.",
+            }
+        }
+    )
+
+
+def _bangun_fallback_insight_ds(period_bersih: str, err_detail: str) -> dict:
+    """Bangun respons fallback HTTP 200 berbasis temuan Data Science saat Gemini timeout/503."""
+    return {
+        "status": "success",
+        "period": period_bersih,
+        "ringkasan_performa": (
+            "Operasional Bali Puspa Laundry bertumpu pada mitra B2B segmen Villa dan SPA "
+            "dengan rata-rata SLA pengerjaan 2 hari. Momentum musiman akhir tahun/Nataru "
+            "(Desember–Februari) mendorong kenaikan omzet rata-rata +10,68% dibanding bulan normal, "
+            "sementara layanan Spotting (6,71% volume item) berkontribusi signifikan sebesar 12,64% terhadap total omzet."
+        ),
+        "analisis_tren": [
+            "Pelanggan utama berasal dari mitra B2B (Villa dan SPA) yang sangat bergantung pada konsistensi SLA pengerjaan 2 hari.",
+            "Periode musiman Nataru (Desember–Februari) secara historis menaikkan omzet rata-rata +10,68% dibanding bulan normal.",
+            "Layanan Spotting memiliki nilai margin tinggi: hanya 6,71% dari total volume item namun menyumbang 12,64% dari total omzet.",
+        ],
+        "strategi_3_bulan": [
+            {
+                "fokus": "Retensi & Pencegahan Churn Mitra B2B (Villa & SPA)",
+                "rekomendasi": (
+                    "Prioritaskan pemantauan mitra B2B yang frekuensi ordernya mulai menurun, berikan jaminan SLA "
+                    "ketat 2 hari, serta tawarkan skema kontrak/paket berkala pasca-Nataru agar mitra kembali aktif mengirim cucian."
+                ),
+                "dampak_yang_diharapkan": "Menjaga retensi mitra B2B inti dan menekan potensi churn pada segmen Villa dan SPA.",
+            },
+            {
+                "fokus": "Upselling Layanan Spotting Bernilai Tinggi",
+                "rekomendasi": (
+                    "Terapkan inspeksi noda proaktif saat pick-up linen Villa/SPA dan tawarkan paket bundling Reguler + Spotting "
+                    "untuk item berisiko noda tinggi seperti handuk, sprei, dan linen spa."
+                ),
+                "dampak_yang_diharapkan": "Meningkatkan porsi volume Spotting di atas 6,71% dan memperbesar kontribusi omzet melampaui 12,64%.",
+            },
+            {
+                "fokus": "Kesiapan Kapasitas Menghadapi Lonjakan Nataru (+10,68%)",
+                "rekomendasi": (
+                    "Atur penjadwalan shift cuci dan pengeringan serta pastikan ketersediaan stok chemical spotting "
+                    "selama periode Desember–Februari agar SLA 2 hari tetap terjaga."
+                ),
+                "dampak_yang_diharapkan": "Menyerap kenaikan omzet musiman +10,68% tanpa mengorbankan ketepatan waktu pengiriman.",
+            },
+        ],
+        "catatan_risiko": (
+            "Catatan: Rekomendasi ini dihasilkan secara otomatis dari baseline analisis Data Science tim "
+            f"karena API Gemini sedang mengalami timeout atau gangguan sementara ({err_detail}). "
+            "Risiko utama yang perlu diantisipasi adalah keterlambatan SLA 2 hari saat puncak Nataru yang dapat memicu churn mitra B2B."
+        ),
+    }
+
+
+def _parse_json_response(raw_text: str) -> dict:
+    """Bersihkan wrapper markdown bila ada dan parse JSON hasil Gemini."""
+    cleaned = (raw_text or "").strip()
+    if cleaned.startswith("```"):
+        cleaned = cleaned.strip("`").replace("json", "", 1).strip()
+    parsed = json.loads(cleaned)
+    if not isinstance(parsed, dict):
+        raise ValueError("Respons JSON dari Gemini harus berupa objek JSON.")
+    return parsed
+
+
+@app.post("/api/v1/generate-insight")
+async def generate_insight(payload: Optional[GenerateInsightRequest] = Body(default=None)):
+    req = payload or GenerateInsightRequest()
+    period_bersih = (req.period or "").strip() or "3 bulan ke depan"
+    raw_data_bersih = (req.raw_data or "").strip()
+    ds_notes_bersih = (req.ds_notes or "").strip()
+    summary_kosong = (
+        req.transaction_summary is None
+        or req.transaction_summary == {}
+        or req.transaction_summary == []
+        or (isinstance(req.transaction_summary, str) and not req.transaction_summary.strip())
+    )
+
+    if not raw_data_bersih and summary_kosong and not ds_notes_bersih:
+        raise HTTPException(
+            status_code=400,
+            detail="Data analisis kosong. Harap kirimkan minimal salah satu dari raw_data, transaction_summary, atau ds_notes.",
+        )
+
+    root_span = _start_obs(
+        langfuse_client,
+        name="generate-insight-pipeline",
+        as_type="span",
+        input={
+            "period": period_bersih,
+            "has_raw_data": bool(raw_data_bersih),
+            "has_transaction_summary": not summary_kosong,
+            "has_ds_notes": bool(ds_notes_bersih),
+        },
+    )
+
+    try:
+        bagian_konteks = [f"Periode Analisis & Perencanaan: {period_bersih}"]
+        if not summary_kosong:
+            summary_teks = (
+                req.transaction_summary
+                if isinstance(req.transaction_summary, str)
+                else json.dumps(req.transaction_summary, ensure_ascii=False, indent=2)
+            )
+            bagian_konteks.append(f"Ringkasan Transaksi:\n{summary_teks}")
+        if raw_data_bersih:
+            bagian_konteks.append(f"Data Mentah:\n{raw_data_bersih}")
+        if ds_notes_bersih:
+            bagian_konteks.append(f"Catatan Data Science:\n{ds_notes_bersih}")
+
+        konteks_gabungan = "\n\n".join(bagian_konteks)
+        prompt = f"""
+        Kamu adalah konsultan bisnis UMKM profesional untuk 'Bali Puspa Laundry', sebuah usaha laundry komersial di Bali dengan layanan cuci Reguler dan Spotting.
+        Gunakan konteks bisnis hasil analisis Data Science berikut sebagai landasan analisis dan penyusunan strategi:
+        - Pelanggan utama adalah mitra B2B (Villa dan SPA) dengan rata-rata SLA pengerjaan 2 hari.
+        - Momentum musiman akhir tahun/Nataru (Desember–Februari) meningkatkan omzet rata-rata +10,68% dibanding bulan normal.
+        - Layanan Spotting (penanganan noda) hanya menyumbang 6,71% dari volume item, namun berkontribusi sebesar 12,64% terhadap total omzet sehingga menjadi prioritas utama upselling.
+        - Fokus utama strategi 3 bulan ke depan adalah retensi/mencegah churn mitra B2B agar kembali aktif mengirim cucian serta memaksimalkan penjualan layanan Spotting.
+
+        Analisis data operasional berikut dan susun insight bisnis serta rencana strategis yang konkret, realistis, dan mudah dieksekusi oleh pemilik usaha UMKM untuk periode '{period_bersih}'.
+
+        {konteks_gabungan}
+
+        Kembalikan HANYA objek JSON valid dengan struktur persis seperti berikut (semua teks dalam bahasa Indonesia yang profesional dan ringkas):
+        {{
+          "status": "success",
+          "period": "{period_bersih}",
+          "ringkasan_performa": "ringkasan kondisi performa bisnis berdasarkan data",
+          "analisis_tren": [
+            "temuan tren utama 1",
+            "temuan tren utama 2"
+          ],
+          "strategi_3_bulan": [
+            {{
+              "fokus": "area fokus strategi (misal: Layanan Spotting / Retensi Villa / Efisiensi Operasional)",
+              "rekomendasi": "langkah aksi spesifik yang dapat diterapkan UMKM",
+              "dampak_yang_diharapkan": "target dampak bisnis yang terukur"
+            }}
+          ],
+          "catatan_risiko": "risiko operasional atau bisnis yang perlu diantisipasi beserta mitigasinya"
+        }}
+        """
+
+        gen_insight = _start_obs(
+            root_span,
+            name="1-gemini-generate-insight",
+            as_type="generation",
+            input=prompt.strip(),
+        )
+        try:
+            raw_text, model_terpakai, usage_dict = _panggil_gemini_json(
+                prompt,
+                temperature=0.3,
+                timeout=30,
+                max_transient_retries=2,
+            )
+            hasil_insight = _parse_json_response(raw_text)
+            _end_obs(
+                gen_insight,
+                model=model_terpakai,
+                output=raw_text,
+                usage_details=usage_dict or None,
+            )
+
+            tren_raw = hasil_insight.get("analisis_tren")
+            if isinstance(tren_raw, list):
+                analisis_tren = [str(item) for item in tren_raw if str(item).strip()]
+            elif tren_raw:
+                analisis_tren = [str(tren_raw)]
+            else:
+                analisis_tren = []
+
+            strategi_raw = hasil_insight.get("strategi_3_bulan")
+            strategi_terstruktur = []
+            if isinstance(strategi_raw, list):
+                for item in strategi_raw:
+                    if isinstance(item, dict):
+                        strategi_terstruktur.append({
+                            "fokus": str(item.get("fokus") or ""),
+                            "rekomendasi": str(item.get("rekomendasi") or ""),
+                            "dampak_yang_diharapkan": str(item.get("dampak_yang_diharapkan") or ""),
+                        })
+
+            final_insight = {
+                "status": "success",
+                "period": str(hasil_insight.get("period") or period_bersih),
+                "ringkasan_performa": str(hasil_insight.get("ringkasan_performa") or ""),
+                "analisis_tren": analisis_tren,
+                "strategi_3_bulan": strategi_terstruktur,
+                "catatan_risiko": str(hasil_insight.get("catatan_risiko") or ""),
+            }
+        except Exception as err_gemini:
+            if _is_transient_gemini_error(err_gemini):
+                _end_obs(gen_insight, level="WARNING", status_message=str(err_gemini))
+                span_fallback = _start_obs(root_span, name="1b-ds-baseline-fallback", as_type="span")
+                final_insight = _bangun_fallback_insight_ds(period_bersih, str(err_gemini))
+                _end_obs(span_fallback, output=final_insight)
+            else:
+                _end_obs(gen_insight, level="ERROR", status_message=str(err_gemini))
+                raise RuntimeError(f"Gagal memanggil Gemini API untuk insight bisnis: {err_gemini}")
+
+        if root_span:
+            try:
+                root_span.update(output=final_insight)
+            except Exception:
+                pass
+
+        return final_insight
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        err_str = str(e)
+        if root_span:
+            try:
+                root_span.update(level="ERROR", status_message=err_str, output={"error": err_str})
+            except Exception:
+                pass
+        raise HTTPException(
+            status_code=503,
+            detail=err_str,
         )
     finally:
         _end_obs(root_span)
