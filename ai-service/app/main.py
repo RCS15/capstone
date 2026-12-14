@@ -545,23 +545,128 @@ class GenerateInsightRequest(BaseModel):
     )
 
 
-def _bangun_fallback_insight_ds(period_bersih: str, err_detail: str) -> dict:
-    """Bangun respons fallback HTTP 200 berbasis temuan Data Science saat Gemini timeout/503."""
+INSIGHT_3M_PATH = os.path.join(BASE_DIR, "data", "business_insights_3m.json")
+
+
+def _muat_proyeksi_bisnis_ds() -> Optional[dict]:
+    """Muat proyeksi 3 skenario Data Science dari data/business_insights_3m.json jika tersedia."""
+    if not os.path.exists(INSIGHT_3M_PATH):
+        return None
+    try:
+        with open(INSIGHT_3M_PATH, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else None
+    except Exception:
+        return None
+
+
+def _format_juta_idr(nilai: float | int) -> str:
+    """Format nominal Rupiah menjadi ringkas dalam jutaan (contoh: Rp62,35 juta)."""
+    formatted = f"{float(nilai) / 1_000_000:,.2f}"
+    return f"Rp{formatted.replace(',', '_').replace('.', ',').replace('_', '.')} juta"
+
+
+def _ekstrak_ringkasan_skenario_ds(ds_data: Optional[dict]) -> Optional[dict]:
+    """Ambil metrik utama proyeksi 3 skenario, seasonal lift, dan Silhouette Score dari data DS."""
+    if not ds_data:
+        return None
+    skenario_map = {}
+    for row in ds_data.get("ringkasan_skenario") or []:
+        if not isinstance(row, dict):
+            continue
+        nama = str(row.get("Skenario") or "")
+        for kode in ("S1", "S2", "S3"):
+            if nama.startswith(kode):
+                skenario_map[kode] = row
+                break
+
+    if not {"S1", "S2", "S3"}.issubset(skenario_map.keys()):
+        return None
+
     return {
-        "status": "success",
-        "period": period_bersih,
-        "ringkasan_performa": (
+        "periode_historis": ds_data.get("periode_historis"),
+        "periode_proyeksi": ds_data.get("periode_proyeksi"),
+        "silhouette_score_k4": float(ds_data.get("silhouette_score_k4", 0.6247)),
+        "ses_mape_aqua_perla_pct": ds_data.get("ses_mape_aqua_perla_pct"),
+        "seasonal_lift_pct": float(ds_data.get("seasonal_lift_des_feb_pct", 10.68)),
+        "s1": skenario_map["S1"],
+        "s2": skenario_map["S2"],
+        "s3": skenario_map["S3"],
+    }
+
+
+def _bangun_fallback_insight_ds(
+    period_bersih: str,
+    err_detail: str,
+    ds_data: Optional[dict] = None,
+) -> dict:
+    """Bangun respons fallback HTTP 200 berbasis temuan Data Science & business_insights_3m.json saat Gemini timeout/503."""
+    metrik = _ekstrak_ringkasan_skenario_ds(ds_data)
+    if metrik:
+        s1_rev = _format_juta_idr(metrik["s1"]["Total_Proyeksi_Pendapatan"])
+        s2_rev = _format_juta_idr(metrik["s2"]["Total_Proyeksi_Pendapatan"])
+        s2_upsell = _format_juta_idr(metrik["s2"]["Potensi_Dgn_Upsell_Spotting"])
+        s3_rev = _format_juta_idr(metrik["s3"]["Total_Proyeksi_Pendapatan"])
+        s3_upsell = _format_juta_idr(metrik["s3"]["Potensi_Dgn_Upsell_Spotting"])
+        lift_str = f"{metrik['seasonal_lift_pct']:.2f}".replace(".", ",")
+        sil_str = f"{metrik['silhouette_score_k4']:.4f}".replace(".", ",")
+        periode_proj = metrik.get("periode_proyeksi") or "2026-12 s.d. 2027-02"
+
+        ringkasan = (
+            f"Operasional Bali Puspa Laundry bertumpu pada mitra B2B segmen Villa dan SPA (clustering K=4 dengan Silhouette Score {sil_str}) "
+            f"dengan rata-rata SLA pengerjaan 2 hari dan dorongan musiman Nataru (Desember–Februari) sebesar +{lift_str}%. "
+            f"Proyeksi 3 bulan ({periode_proj}) menunjukkan kesenjangan besar antara skenario S1 Status Quo tanpa intervensi ({s1_rev}, {metrik['s1']['Total_Estimasi_Nota']} nota) "
+            f"dibanding S2 Realistis Win-Back Villa ({s2_rev}, atau {s2_upsell} dengan upsell Spotting) dan S3 Optimistis ({s3_rev}, atau {s3_upsell} dengan upsell Spotting)."
+        )
+        tren = [
+            f"Segmentasi mitra B2B (Villa & SPA) tervalidasi dengan Silhouette Score {sil_str}; tanpa retensi aktif, pendapatan 3 bulan berisiko tertahan di S1 Status Quo ({s1_rev}).",
+            f"Momentum musiman Nataru (Desember–Februari) menaikkan omzet rata-rata +{lift_str}% dibanding bulan normal dan menjadi pengungkit utama menuju S2 ({s2_rev}) hingga S3 ({s3_rev}).",
+            f"Layanan Spotting (6,71% volume item, 12,64% total omzet) meningkatkan proyeksi S2 Realistis dari {s2_rev} menjadi {s2_upsell} ({metrik['s2']['Total_Estimasi_Nota']} nota).",
+        ]
+        strategi = [
+            {
+                "fokus": f"Win-Back & Retensi Mitra B2B Villa (Target S2: {s2_rev})",
+                "rekomendasi": (
+                    "Aktifkan kembali mitra Villa prioritas secara bertahap (4 mitra di Desember, 6 mitra di Januari, 8 mitra di Februari) "
+                    "dengan jaminan SLA ketat 2 hari serta monitoring churn mingguan agar tidak terjebak di S1 Status Quo."
+                ),
+                "dampak_yang_diharapkan": f"Mengangkat proyeksi omzet 3 bulan dari {s1_rev} (S1) menuju {s2_rev} (S2, {metrik['s2']['Total_Estimasi_Nota']} nota).",
+            },
+            {
+                "fokus": f"Upselling Layanan Spotting (Potensi S2: {s2_upsell})",
+                "rekomendasi": (
+                    "Terapkan inspeksi noda proaktif saat pick-up linen Villa dan SPA serta tawarkan paket bundling Reguler + Spotting "
+                    "untuk item linen berisiko noda tinggi."
+                ),
+                "dampak_yang_diharapkan": f"Menambah nilai omzet S2 menjadi {s2_upsell} dan mempertahankan kontribusi Spotting di atas 12,64% total omzet.",
+            },
+            {
+                "fokus": f"Akselerasi Musiman Nataru +{lift_str}% (Target S3: {s3_rev})",
+                "rekomendasi": (
+                    "Siapkan kapasitas shift cuci-pengeringan dan stok chemical spotting menghadapi puncak Desember–Februari "
+                    "serta dorong reaktivasi penuh hingga 16 mitra aktif."
+                ),
+                "dampak_yang_diharapkan": f"Membuka peluang pencapaian skenario optimistis S3 sebesar {s3_rev} ({s3_upsell} dengan upsell Spotting).",
+            },
+        ]
+        risiko = (
+            "Catatan: Rekomendasi ini dihasilkan secara otomatis dari baseline analisis Data Science (business_insights_3m.json) "
+            f"karena API Gemini sedang mengalami timeout atau gangguan sementara ({err_detail}). "
+            f"Risiko utama yang perlu dimitigasi adalah kegagalan win-back mitra Villa yang dapat menjatuhkan omzet dari S2 ({s2_rev}) ke S1 Status Quo ({s1_rev}) akibat keterlambatan SLA 2 hari."
+        )
+    else:
+        ringkasan = (
             "Operasional Bali Puspa Laundry bertumpu pada mitra B2B segmen Villa dan SPA "
             "dengan rata-rata SLA pengerjaan 2 hari. Momentum musiman akhir tahun/Nataru "
             "(Desember–Februari) mendorong kenaikan omzet rata-rata +10,68% dibanding bulan normal, "
             "sementara layanan Spotting (6,71% volume item) berkontribusi signifikan sebesar 12,64% terhadap total omzet."
-        ),
-        "analisis_tren": [
+        )
+        tren = [
             "Pelanggan utama berasal dari mitra B2B (Villa dan SPA) yang sangat bergantung pada konsistensi SLA pengerjaan 2 hari.",
             "Periode musiman Nataru (Desember–Februari) secara historis menaikkan omzet rata-rata +10,68% dibanding bulan normal.",
             "Layanan Spotting memiliki nilai margin tinggi: hanya 6,71% dari total volume item namun menyumbang 12,64% dari total omzet.",
-        ],
-        "strategi_3_bulan": [
+        ]
+        strategi = [
             {
                 "fokus": "Retensi & Pencegahan Churn Mitra B2B (Villa & SPA)",
                 "rekomendasi": (
@@ -586,12 +691,20 @@ def _bangun_fallback_insight_ds(period_bersih: str, err_detail: str) -> dict:
                 ),
                 "dampak_yang_diharapkan": "Menyerap kenaikan omzet musiman +10,68% tanpa mengorbankan ketepatan waktu pengiriman.",
             },
-        ],
-        "catatan_risiko": (
+        ]
+        risiko = (
             "Catatan: Rekomendasi ini dihasilkan secara otomatis dari baseline analisis Data Science tim "
             f"karena API Gemini sedang mengalami timeout atau gangguan sementara ({err_detail}). "
             "Risiko utama yang perlu diantisipasi adalah keterlambatan SLA 2 hari saat puncak Nataru yang dapat memicu churn mitra B2B."
-        ),
+        )
+
+    return {
+        "status": "success",
+        "period": period_bersih,
+        "ringkasan_performa": ringkasan,
+        "analisis_tren": tren,
+        "strategi_3_bulan": strategi,
+        "catatan_risiko": risiko,
     }
 
 
@@ -638,7 +751,26 @@ async def generate_insight(payload: Optional[GenerateInsightRequest] = Body(defa
     )
 
     try:
+        ds_data = _muat_proyeksi_bisnis_ds()
+        metrik_ds = _ekstrak_ringkasan_skenario_ds(ds_data)
+
         bagian_konteks = [f"Periode Analisis & Perencanaan: {period_bersih}"]
+        if metrik_ds:
+            bagian_konteks.append(
+                "Proyeksi Resmi 3 Skenario Data Science (data/business_insights_3m.json):\n"
+                f"- Periode proyeksi: {metrik_ds['periode_proyeksi']} (historis: {metrik_ds['periode_historis']})\n"
+                f"- Silhouette Score segmentasi mitra (K=4): {metrik_ds['silhouette_score_k4']:.4f}\n"
+                f"- Seasonal lift Nataru (Des–Feb): +{metrik_ds['seasonal_lift_pct']:.2f}%\n"
+                f"- S1 Status Quo (Tanpa Intervensi): {_format_juta_idr(metrik_ds['s1']['Total_Proyeksi_Pendapatan'])} "
+                f"({metrik_ds['s1']['Total_Estimasi_Nota']} nota, {metrik_ds['s1']['Total_Estimasi_Item']} item; "
+                f"dengan upsell Spotting: {_format_juta_idr(metrik_ds['s1']['Potensi_Dgn_Upsell_Spotting'])})\n"
+                f"- S2 Realistis (Win-Back Prioritas Villa): {_format_juta_idr(metrik_ds['s2']['Total_Proyeksi_Pendapatan'])} "
+                f"({metrik_ds['s2']['Total_Estimasi_Nota']} nota, {metrik_ds['s2']['Total_Estimasi_Item']} item; "
+                f"dengan upsell Spotting: {_format_juta_idr(metrik_ds['s2']['Potensi_Dgn_Upsell_Spotting'])})\n"
+                f"- S3 Optimistis (Pemulihan Penuh + Nataru): {_format_juta_idr(metrik_ds['s3']['Total_Proyeksi_Pendapatan'])} "
+                f"({metrik_ds['s3']['Total_Estimasi_Nota']} nota, {metrik_ds['s3']['Total_Estimasi_Item']} item; "
+                f"dengan upsell Spotting: {_format_juta_idr(metrik_ds['s3']['Potensi_Dgn_Upsell_Spotting'])})"
+            )
         if not summary_kosong:
             summary_teks = (
                 req.transaction_summary
@@ -654,11 +786,12 @@ async def generate_insight(payload: Optional[GenerateInsightRequest] = Body(defa
         konteks_gabungan = "\n\n".join(bagian_konteks)
         prompt = f"""
         Kamu adalah konsultan bisnis UMKM profesional untuk 'Bali Puspa Laundry', sebuah usaha laundry komersial di Bali dengan layanan cuci Reguler dan Spotting.
-        Gunakan konteks bisnis hasil analisis Data Science berikut sebagai landasan analisis dan penyusunan strategi:
+        Gunakan konteks bisnis dan proyeksi Data Science berikut sebagai landasan analisis (pastikan angka proyeksi selaras dengan angka resmi tim Data Science di bawah):
         - Pelanggan utama adalah mitra B2B (Villa dan SPA) dengan rata-rata SLA pengerjaan 2 hari.
         - Momentum musiman akhir tahun/Nataru (Desember–Februari) meningkatkan omzet rata-rata +10,68% dibanding bulan normal.
         - Layanan Spotting (penanganan noda) hanya menyumbang 6,71% dari volume item, namun berkontribusi sebesar 12,64% terhadap total omzet sehingga menjadi prioritas utama upselling.
         - Fokus utama strategi 3 bulan ke depan adalah retensi/mencegah churn mitra B2B agar kembali aktif mengirim cucian serta memaksimalkan penjualan layanan Spotting.
+        - Jika tersedia angka proyeksi 3 skenario (S1 Status Quo, S2 Realistis Win-Back Villa + upsell Spotting, S3 Optimistis) dan Silhouette Score pada konteks di bawah, cantumkan angka tersebut secara akurat dalam ringkasan performa, analisis tren, dan target dampak strategi.
 
         Analisis data operasional berikut dan susun insight bisnis serta rencana strategis yang konkret, realistis, dan mudah dieksekusi oleh pemilik usaha UMKM untuk periode '{period_bersih}'.
 
@@ -736,7 +869,7 @@ async def generate_insight(payload: Optional[GenerateInsightRequest] = Body(defa
             if _is_transient_gemini_error(err_gemini):
                 _end_obs(gen_insight, level="WARNING", status_message=str(err_gemini))
                 span_fallback = _start_obs(root_span, name="1b-ds-baseline-fallback", as_type="span")
-                final_insight = _bangun_fallback_insight_ds(period_bersih, str(err_gemini))
+                final_insight = _bangun_fallback_insight_ds(period_bersih, str(err_gemini), ds_data)
                 _end_obs(span_fallback, output=final_insight)
             else:
                 _end_obs(gen_insight, level="ERROR", status_message=str(err_gemini))
