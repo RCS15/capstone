@@ -1,0 +1,905 @@
+import os
+import io
+import re
+import time
+import json
+import difflib
+from typing import Any, Optional
+import joblib
+import numpy as np
+from fastapi import FastAPI, UploadFile, File, HTTPException, Body
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, ConfigDict
+from dotenv import load_dotenv
+import google.generativeai as genai
+from PIL import Image, ImageOps, ImageEnhance
+from rapidocr_onnxruntime import RapidOCR
+from langfuse import Langfuse
+
+# 1. Konfigurasi Environment & API Key
+load_dotenv(override=True)
+api_key = (os.getenv("GEMINI_API_KEY") or "").strip().strip('"').strip("'")
+if not api_key:
+    raise ValueError("GEMINI_API_KEY belum diisi di dalam file .env!")
+
+genai.configure(api_key=api_key)
+
+# Inisialisasi Langfuse (aman jika key belum diisi di laptop rekan tim)
+langfuse_client = None
+if os.getenv("LANGFUSE_PUBLIC_KEY") and os.getenv("LANGFUSE_SECRET_KEY"):
+    langfuse_client = Langfuse()
+
+# 2. Muat Custom Model (.pkl), Kamus Tarif (.json), & Mesin OCR Lokal (Cadangan Offline)
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+MODEL_PATH = os.path.join(BASE_DIR, "models", "model_klasifikasi.pkl")
+TARIF_PATH = os.path.join(BASE_DIR, "models", "master_tarif.json")
+
+model_klasifikasi = joblib.load(MODEL_PATH)
+with open(TARIF_PATH, "r", encoding="utf-8") as f:
+    master_tarif = json.load(f)
+
+local_ocr_engine = RapidOCR()
+
+app = FastAPI(title="Bali Puspa Laundry - AI Service")
+
+# Izinkan akses CORS agar frontend/backend tim Full-Stack bisa memanggil API ini
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+def preprocess_image(image_bytes: bytes) -> dict:
+    """Perkecil resolusi, pertajam kontras, dan kompres ke JPEG ringan agar OCR cepat."""
+    img = Image.open(io.BytesIO(image_bytes))
+    img = ImageOps.exif_transpose(img)
+    if img.mode != "RGB":
+        img = img.convert("RGB")
+    img.thumbnail((900, 900))
+    img = ImageOps.grayscale(img)
+    enhancer = ImageEnhance.Contrast(img)
+    img = enhancer.enhance(1.5)
+
+    buffer = io.BytesIO()
+    img.save(buffer, format="JPEG", quality=80, optimize=True)
+    return {
+        "mime_type": "image/jpeg",
+        "data": buffer.getvalue()
+    }
+
+
+def deteksi_pelanggan(nama_ocr: str | None, kategori_ocr: str | None) -> tuple[str | None, str]:
+    """Cocokkan nama pelanggan hasil OCR dengan daftar 16 Villa/SPA resmi."""
+    kamus_pelanggan = master_tarif["pelanggan"]
+    lookup = {nama.lower(): (nama, kat) for nama, kat in kamus_pelanggan.items()}
+
+    if nama_ocr:
+        nama_bersih = nama_ocr.strip()
+        nama_lower = nama_bersih.lower()
+
+        if nama_lower in lookup:
+            return lookup[nama_lower]
+        for key_lower, (nama_resmi, kat_resmi) in lookup.items():
+            if key_lower in nama_lower or nama_lower in key_lower:
+                return nama_resmi, kat_resmi
+
+        mirip = difflib.get_close_matches(nama_lower, lookup.keys(), n=1, cutoff=0.7)
+        if mirip:
+            return lookup[mirip[0]]
+
+        if kategori_ocr and kategori_ocr.upper() in ("VILLA", "SPA"):
+            return nama_bersih, kategori_ocr.upper()
+        if "spa" in nama_lower:
+            return nama_bersih, "SPA"
+        return nama_bersih, "VILLA"
+
+    kat_default = kategori_ocr.upper() if kategori_ocr and kategori_ocr.upper() in ("VILLA", "SPA") else "VILLA"
+    return None, kat_default
+
+
+def konversi_kategori_db(nama_pelanggan: str | None, segmen_tarif: str) -> str:
+    """Sesuaikan kategori output dengan constraint tabel public.pelanggan ('harian', 'villa', 'hotel', 'lainnya')."""
+    if not nama_pelanggan:
+        return "harian"
+    if segmen_tarif == "SPA":
+        return "lainnya"
+    return "villa"
+
+
+def _normalisasi_tanggal(raw_date: str) -> str | None:
+    """Ubah format tanggal DD/MM/YYYY atau DD-MM-YY menjadi YYYY-MM-DD."""
+    if re.match(r"^\d{4}-\d{2}-\d{2}$", raw_date):
+        return raw_date
+    parts = re.split(r"[/-]", raw_date)
+    if len(parts) == 3:
+        hari, bulan, tahun = parts
+        if len(tahun) == 2:
+            tahun = f"20{tahun}"
+        if 1 <= int(bulan) <= 12 and 1 <= int(hari) <= 31:
+            return f"{tahun}-{bulan.zfill(2)}-{hari.zfill(2)}"
+    return None
+
+
+def ekstrak_dengan_local_ocr(image_bytes: bytes) -> dict:
+    """Cadangan offline (RapidOCR) jika server Gemini sibuk (503) atau kuota habis (429)."""
+    img = Image.open(io.BytesIO(image_bytes))
+    img = ImageOps.exif_transpose(img)
+    if img.mode != "RGB":
+        img = img.convert("RGB")
+    img.thumbnail((1200, 1200))
+
+    hasil_deteksi, _ = local_ocr_engine(np.array(img))
+    if not hasil_deteksi:
+        return {
+            "nama_pelanggan": None,
+            "kategori_pelanggan": "VILLA",
+            "tgl_terima": None,
+            "tgl_kirim": None,
+            "items": []
+        }
+
+    # Urutkan teks dari atas ke bawah, lalu gabungkan teks yang sejajar secara horizontal
+    urut_y = sorted(hasil_deteksi, key=lambda d: (d[0][0][1], d[0][0][0]))
+    baris_teks: list[str] = []
+    kelompok_aktif: list[tuple[float, str]] = []
+    y_patokan = None
+
+    for box, teks, _ in urut_y:
+        y_tengah = (box[0][1] + box[2][1]) / 2.0
+        x_kiri = box[0][0]
+        if y_patokan is None or abs(y_tengah - y_patokan) <= 18:
+            kelompok_aktif.append((x_kiri, teks.strip()))
+            y_patokan = y_tengah if y_patokan is None else (y_patokan + y_tengah) / 2.0
+        else:
+            kelompok_aktif.sort(key=lambda item: item[0])
+            baris_teks.append(" ".join(t for _, t in kelompok_aktif))
+            kelompok_aktif = [(x_kiri, teks.strip())]
+            y_patokan = y_tengah
+
+    if kelompok_aktif:
+        kelompok_aktif.sort(key=lambda item: item[0])
+        baris_teks.append(" ".join(t for _, t in kelompok_aktif))
+
+    nama_pelanggan = None
+    kategori_pelanggan = "VILLA"
+    tanggal_ditemukan: list[str] = []
+    items_ocr: list[dict] = []
+
+    daftar_pelanggan = master_tarif["pelanggan"]
+    kata_abaikan = (
+        "bali puspa", "laundry", "nota", "invoice", "total", "subtotal",
+        "tanggal", "tgl", "terima", "kirim", "nama", "alamat", "telp",
+        "no.", "jumlah", "qty", "reguler", "spotting", "harga", "rp"
+    )
+
+    for baris in baris_teks:
+        baris_lower = baris.lower()
+
+        # 1. Cek nama pelanggan resmi
+        if not nama_pelanggan:
+            for nama_resmi, kat_resmi in daftar_pelanggan.items():
+                if nama_resmi.lower() in baris_lower:
+                    nama_pelanggan = nama_resmi
+                    kategori_pelanggan = kat_resmi
+                    break
+
+        # 2. Cek tanggal pada baris
+        for cocok_tgl in re.findall(r"\b(?:\d{4}-\d{2}-\d{2}|\d{1,2}[/-]\d{1,2}[/-]\d{2,4})\b", baris):
+            tgl_norm = _normalisasi_tanggal(cocok_tgl)
+            if tgl_norm and tgl_norm not in tanggal_ditemukan:
+                tanggal_ditemukan.append(tgl_norm)
+
+        # 3. Lewati baris header/footer nota
+        if any(k in baris_lower for k in kata_abaikan):
+            continue
+
+        # 4. Ekstrak nama barang & angka kuantitas (1..500, menghindari nominal harga ribuan)
+        angka_list = [int(n) for n in re.findall(r"\b\d+\b", baris) if 1 <= int(n) <= 500]
+        teks_barang = re.sub(r"[^A-Za-z\s/()-]", " ", baris)
+        teks_barang = re.sub(r"\s+", " ", teks_barang).strip()
+
+        if len(teks_barang) >= 3 and angka_list:
+            qty_reg = angka_list[0]
+            qty_spot = angka_list[1] if len(angka_list) > 1 else 0
+            items_ocr.append({
+                "teks_asli": teks_barang,
+                "qty_reguler": qty_reg,
+                "qty_spotting": qty_spot
+            })
+
+    return {
+        "nama_pelanggan": nama_pelanggan,
+        "kategori_pelanggan": kategori_pelanggan,
+        "tgl_terima": tanggal_ditemukan[0] if len(tanggal_ditemukan) >= 1 else None,
+        "tgl_kirim": tanggal_ditemukan[1] if len(tanggal_ditemukan) >= 2 else None,
+        "items": items_ocr
+    }
+
+
+def _is_transient_gemini_error(err: Exception) -> bool:
+    """Deteksi error sementara 503/504 atau timeout dari API Gemini."""
+    msg = str(err).lower()
+    cls_name = type(err).__name__.lower()
+    markers = (
+        "503", "504", "unavailable", "deadline", "timed out", "timeout",
+        "deadlineexceeded", "serviceunavailable",
+    )
+    return any(m in msg or m in cls_name for m in markers)
+
+
+def _panggil_gemini_json(
+    contents: Any,
+    *,
+    temperature: float = 0.1,
+    timeout: int = 20,
+    max_transient_retries: int = 2,
+) -> tuple[str, str, dict]:
+    """Panggil Gemini dengan structured JSON output, retry ringan 503/504/timeout, dan auto-fallback model flash."""
+    kandidat_model = [
+        "gemini-2.5-flash",
+        "gemini-2.5-flash-lite",
+        "gemini-2.0-flash",
+    ]
+
+    try:
+        for m in genai.list_models():
+            if "generateContent" in m.supported_generation_methods and "flash" in m.name:
+                nama_bersih = m.name.replace("models/", "")
+                if nama_bersih not in kandidat_model and "tts" not in nama_bersih and "image" not in nama_bersih:
+                    kandidat_model.append(nama_bersih)
+    except Exception:
+        pass
+
+    error_terakhir = None
+    retry_tersisa = max_transient_retries
+    gen_config = genai.types.GenerationConfig(
+        temperature=temperature,
+        response_mime_type="application/json",
+    )
+
+    for nama_model in kandidat_model[:4]:
+        while True:
+            try:
+                model = genai.GenerativeModel(
+                    nama_model,
+                    generation_config=gen_config,
+                )
+                response = model.generate_content(
+                    contents,
+                    request_options={"retry": None, "timeout": timeout},
+                )
+                usage_meta = getattr(response, "usage_metadata", None)
+                usage_dict = {}
+                if usage_meta:
+                    usage_dict = {
+                        "input": getattr(usage_meta, "prompt_token_count", 0) or 0,
+                        "output": getattr(usage_meta, "candidates_token_count", 0) or 0,
+                        "total": getattr(usage_meta, "total_token_count", 0) or 0,
+                    }
+                return response.text.strip(), nama_model, usage_dict
+            except Exception as e:
+                error_terakhir = e
+                if retry_tersisa > 0 and _is_transient_gemini_error(e):
+                    retry_tersisa -= 1
+                    time.sleep(2)
+                    continue
+                break
+
+    raise RuntimeError(f"Gemini tidak tersedia sementara: {error_terakhir}")
+
+
+def panggil_gemini_ocr(prompt: str, image_part: dict) -> tuple[str, str, dict]:
+    """Panggil Gemini Vision dengan structured output JSON, retry ringan, dan auto-fallback ke model flash cadangan."""
+    return _panggil_gemini_json(
+        [prompt, image_part],
+        temperature=0.1,
+        timeout=20,
+        max_transient_retries=2,
+    )
+
+
+@app.get("/")
+def read_root():
+    return {
+        "status": "ok",
+        "message": "Server Dual AI (Gemini OCR + Offline RapidOCR Fallback + Linear SVM) Bali Puspa Laundry aktif!",
+        "observability": "langfuse-enabled" if langfuse_client else "langfuse-disabled"
+    }
+
+
+def _start_obs(parent_or_client, **kwargs):
+    """Mulai observation Langfuse secara aman tanpa mengganggu pipeline utama."""
+    if not parent_or_client:
+        return None
+    try:
+        return parent_or_client.start_observation(**kwargs)
+    except Exception:
+        return None
+
+
+def _end_obs(obs, **update_kwargs):
+    """Perbarui dan tutup observation Langfuse secara aman."""
+    if not obs:
+        return
+    try:
+        if update_kwargs:
+            obs.update(**update_kwargs)
+        obs.end()
+    except Exception:
+        pass
+
+
+@app.post("/api/v1/scan-nota")
+async def scan_nota(file: UploadFile = File(...)):
+    if not file.content_type or not file.content_type.startswith("image/"):
+        raise HTTPException(
+            status_code=400,
+            detail="Format file tidak valid. Harap unggah foto nota (JPG/PNG)."
+        )
+
+    root_span = _start_obs(
+        langfuse_client,
+        name="scan-nota-pipeline",
+        as_type="span",
+        input={"filename": file.filename, "content_type": file.content_type},
+    )
+
+    try:
+        image_bytes = await file.read()
+
+        # Tahap 1: Preprocessing Gambar
+        span_preprocess = _start_obs(root_span, name="1-preprocess-image", as_type="span")
+        try:
+            image_part = preprocess_image(image_bytes)
+        finally:
+            _end_obs(
+                span_preprocess,
+                output={"compressed_bytes": len(image_part["data"])} if "image_part" in locals() else None,
+            )
+
+        prompt = """
+        Kamu adalah asisten pencatat nota untuk usaha 'Bali Puspa Laundry'.
+        Baca foto nota transaksi ini dan ekstrak informasinya ke dalam format JSON murni tanpa teks tambahan.
+        Perhatikan bahwa di nota laundry biasanya terdapat kolom jumlah cucian Reguler (Normal) dan Spotting (noda).
+        Jika hanya ada satu kolom jumlah tanpa keterangan spotting, masukkan seluruh jumlah ke qty_reguler dan isi qty_spotting dengan 0.
+
+        Gunakan struktur JSON berikut:
+        {
+          "nama_pelanggan": "nama Villa atau SPA atau pelanggan (atau null jika tidak terbaca)",
+          "kategori_pelanggan": "VILLA atau SPA (tebak dari nama tempat/tulisan di nota, default VILLA)",
+          "tgl_terima": "YYYY-MM-DD atau null jika tidak terbaca",
+          "tgl_kirim": "YYYY-MM-DD atau null jika tidak terbaca",
+          "items": [
+            {
+              "teks_asli": "nama barang/layanan persis seperti tertulis di nota",
+              "qty_reguler": 1,
+              "qty_spotting": 0
+            }
+          ]
+        }
+        """
+
+        # Tahap 2: Ekstraksi OCR (Gemini Vision + Fallback Offline RapidOCR)
+        engine_dipakai = "gemini-vision"
+        gen_ocr = _start_obs(
+            root_span,
+            name="2-gemini-vision-ocr",
+            as_type="generation",
+            input=prompt.strip(),
+        )
+        try:
+            raw_text, model_terpakai, usage_dict = panggil_gemini_ocr(prompt, image_part)
+            hasil_ocr = _parse_json_response(raw_text)
+            _end_obs(
+                gen_ocr,
+                model=model_terpakai,
+                output=raw_text,
+                usage_details=usage_dict or None,
+            )
+        except Exception as err_gemini:
+            _end_obs(gen_ocr, level="WARNING", status_message=str(err_gemini))
+            engine_dipakai = "local-ocr-fallback"
+            span_fallback = _start_obs(root_span, name="2b-local-ocr-fallback", as_type="span")
+            try:
+                hasil_ocr = ekstrak_dengan_local_ocr(image_bytes)
+                _end_obs(span_fallback, output=hasil_ocr)
+            except Exception:
+                _end_obs(span_fallback)
+                raise
+
+        # Tahap 3: Klasifikasi Custom Model Linear SVM & Hitung Tarif
+        span_svm = _start_obs(root_span, name="3-linear-svm-klasifikasi", as_type="span")
+        try:
+            nama_resmi_pelanggan, segmen_tarif = deteksi_pelanggan(
+                hasil_ocr.get("nama_pelanggan"),
+                hasil_ocr.get("kategori_pelanggan")
+            )
+            kategori_db = konversi_kategori_db(nama_resmi_pelanggan, segmen_tarif)
+
+            tgl_terima = hasil_ocr.get("tgl_terima")
+            tgl_kirim = hasil_ocr.get("tgl_kirim")
+            if tgl_terima and tgl_kirim and tgl_kirim < tgl_terima:
+                tgl_kirim = None
+
+            daftar_tarif_segmen = master_tarif["tarif"].get(segmen_tarif, {})
+            items_terproses = []
+            total_item = 0
+            total_keseluruhan = 0
+
+            for item in hasil_ocr.get("items", []):
+                teks_asli = str(item.get("teks_asli") or "").strip()
+                if not teks_asli:
+                    continue
+
+                qty_reguler = max(0, int(item.get("qty_reguler") or 0))
+                qty_spotting = max(0, int(item.get("qty_spotting") or 0))
+                if (qty_reguler + qty_spotting) <= 0:
+                    continue
+
+                fitur_input = f"{segmen_tarif} | {teks_asli}".upper()
+                nama_barang_resmi = str(model_klasifikasi.predict([fitur_input])[0])
+
+                info_harga = daftar_tarif_segmen.get(
+                    nama_barang_resmi,
+                    {"harga_normal": 0, "harga_spotting": 0}
+                )
+                harga_normal = info_harga["harga_normal"]
+                harga_spotting = info_harga["harga_spotting"]
+                total_harga_barang = (qty_reguler * harga_normal) + (qty_spotting * harga_spotting)
+
+                total_item += (qty_reguler + qty_spotting)
+                total_keseluruhan += total_harga_barang
+
+                items_terproses.append({
+                    "teks_asli": teks_asli,
+                    "nama_barang": nama_barang_resmi,
+                    "jumlah_reguler": qty_reguler,
+                    "harga_normal": harga_normal,
+                    "jumlah_spotting": qty_spotting,
+                    "harga_spotting": harga_spotting,
+                    "total_harga_barang": total_harga_barang
+                })
+
+            final_response = {
+                "status": "success",
+                "ocr_engine": engine_dipakai,
+                "data": {
+                    "kategori": kategori_db,
+                    "nama_pelanggan": nama_resmi_pelanggan,
+                    "tgl_terima": tgl_terima,
+                    "tgl_kirim": tgl_kirim,
+                    "total_item": total_item,
+                    "total_keseluruhan": total_keseluruhan,
+                    "items": items_terproses
+                }
+            }
+
+            _end_obs(
+                span_svm,
+                output={
+                    "ocr_engine": engine_dipakai,
+                    "segmen": segmen_tarif,
+                    "jumlah_item": len(items_terproses)
+                },
+            )
+        except Exception:
+            _end_obs(span_svm)
+            raise
+
+        if root_span:
+            try:
+                root_span.update(output=final_response)
+            except Exception:
+                pass
+
+        return final_response
+
+    except Exception as e:
+        err_str = str(e)
+        if root_span:
+            try:
+                root_span.update(level="ERROR", status_message=err_str, output={"error": err_str})
+            except Exception:
+                pass
+        raise HTTPException(
+            status_code=400,
+            detail=f"Gagal memproses gambar nota: {err_str}"
+        )
+    finally:
+        _end_obs(root_span)
+        if langfuse_client:
+            try:
+                langfuse_client.flush()
+            except Exception:
+                pass
+
+
+class GenerateInsightRequest(BaseModel):
+    period: Optional[str] = "3 bulan ke depan"
+    raw_data: Optional[str] = None
+    transaction_summary: Optional[Any] = None
+    ds_notes: Optional[str] = None
+
+    model_config = ConfigDict(
+        json_schema_extra={
+            "example": {
+                "period": "3 bulan ke depan",
+                "transaction_summary": {
+                    "total_nota": 1500,
+                    "segmen_utama": {"VILLA": 995, "SPA": 505},
+                    "sla_rata_rata_hari": 2,
+                    "kenaikan_omzet_nataru_persen": 10.68,
+                    "layanan_spotting": {
+                        "porsi_volume_persen": 6.71,
+                        "kontribusi_omzet_persen": 12.64,
+                    },
+                    "top_items": ["FACE TOWEL", "BATH TOWEL", "BAD PAD SINGLE"],
+                },
+                "raw_data": "Mitra utama berasal dari segmen Villa dan SPA di Bali dengan rata-rata penyelesaian 2 hari.",
+                "ds_notes": "Fokuskan retensi mitra B2B untuk mencegah churn pasca-Nataru serta dorong upselling layanan Spotting.",
+            }
+        }
+    )
+
+
+INSIGHT_3M_PATH = os.path.join(BASE_DIR, "data", "business_insights_3m.json")
+
+
+def _muat_proyeksi_bisnis_ds() -> Optional[dict]:
+    """Muat proyeksi 3 skenario Data Science dari data/business_insights_3m.json jika tersedia."""
+    if not os.path.exists(INSIGHT_3M_PATH):
+        return None
+    try:
+        with open(INSIGHT_3M_PATH, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else None
+    except Exception:
+        return None
+
+
+def _format_juta_idr(nilai: float | int) -> str:
+    """Format nominal Rupiah menjadi ringkas dalam jutaan (contoh: Rp62,35 juta)."""
+    formatted = f"{float(nilai) / 1_000_000:,.2f}"
+    return f"Rp{formatted.replace(',', '_').replace('.', ',').replace('_', '.')} juta"
+
+
+def _ekstrak_ringkasan_skenario_ds(ds_data: Optional[dict]) -> Optional[dict]:
+    """Ambil metrik utama proyeksi 3 skenario, seasonal lift, dan Silhouette Score dari data DS."""
+    if not ds_data:
+        return None
+    skenario_map = {}
+    for row in ds_data.get("ringkasan_skenario") or []:
+        if not isinstance(row, dict):
+            continue
+        nama = str(row.get("Skenario") or "")
+        for kode in ("S1", "S2", "S3"):
+            if nama.startswith(kode):
+                skenario_map[kode] = row
+                break
+
+    if not {"S1", "S2", "S3"}.issubset(skenario_map.keys()):
+        return None
+
+    return {
+        "periode_historis": ds_data.get("periode_historis"),
+        "periode_proyeksi": ds_data.get("periode_proyeksi"),
+        "silhouette_score_k4": float(ds_data.get("silhouette_score_k4", 0.6247)),
+        "ses_mape_aqua_perla_pct": ds_data.get("ses_mape_aqua_perla_pct"),
+        "seasonal_lift_pct": float(ds_data.get("seasonal_lift_des_feb_pct", 10.68)),
+        "s1": skenario_map["S1"],
+        "s2": skenario_map["S2"],
+        "s3": skenario_map["S3"],
+    }
+
+
+def _bangun_fallback_insight_ds(
+    period_bersih: str,
+    err_detail: str,
+    ds_data: Optional[dict] = None,
+) -> dict:
+    """Bangun respons fallback HTTP 200 berbasis temuan Data Science & business_insights_3m.json saat Gemini timeout/503."""
+    metrik = _ekstrak_ringkasan_skenario_ds(ds_data)
+    if metrik:
+        s1_rev = _format_juta_idr(metrik["s1"]["Total_Proyeksi_Pendapatan"])
+        s2_rev = _format_juta_idr(metrik["s2"]["Total_Proyeksi_Pendapatan"])
+        s2_upsell = _format_juta_idr(metrik["s2"]["Potensi_Dgn_Upsell_Spotting"])
+        s3_rev = _format_juta_idr(metrik["s3"]["Total_Proyeksi_Pendapatan"])
+        s3_upsell = _format_juta_idr(metrik["s3"]["Potensi_Dgn_Upsell_Spotting"])
+        lift_str = f"{metrik['seasonal_lift_pct']:.2f}".replace(".", ",")
+        sil_str = f"{metrik['silhouette_score_k4']:.4f}".replace(".", ",")
+        periode_proj = metrik.get("periode_proyeksi") or "2026-12 s.d. 2027-02"
+
+        ringkasan = (
+            f"Operasional Bali Puspa Laundry bertumpu pada mitra B2B segmen Villa dan SPA (clustering K=4 dengan Silhouette Score {sil_str}) "
+            f"dengan rata-rata SLA pengerjaan 2 hari dan dorongan musiman Nataru (Desember–Februari) sebesar +{lift_str}%. "
+            f"Proyeksi 3 bulan ({periode_proj}) menunjukkan kesenjangan besar antara skenario S1 Status Quo tanpa intervensi ({s1_rev}, {metrik['s1']['Total_Estimasi_Nota']} nota) "
+            f"dibanding S2 Realistis Win-Back Villa ({s2_rev}, atau {s2_upsell} dengan upsell Spotting) dan S3 Optimistis ({s3_rev}, atau {s3_upsell} dengan upsell Spotting)."
+        )
+        tren = [
+            f"Segmentasi mitra B2B (Villa & SPA) tervalidasi dengan Silhouette Score {sil_str}; tanpa retensi aktif, pendapatan 3 bulan berisiko tertahan di S1 Status Quo ({s1_rev}).",
+            f"Momentum musiman Nataru (Desember–Februari) menaikkan omzet rata-rata +{lift_str}% dibanding bulan normal dan menjadi pengungkit utama menuju S2 ({s2_rev}) hingga S3 ({s3_rev}).",
+            f"Layanan Spotting (6,71% volume item, 12,64% total omzet) meningkatkan proyeksi S2 Realistis dari {s2_rev} menjadi {s2_upsell} ({metrik['s2']['Total_Estimasi_Nota']} nota).",
+        ]
+        strategi = [
+            {
+                "fokus": f"Win-Back & Retensi Mitra B2B Villa (Target S2: {s2_rev})",
+                "rekomendasi": (
+                    "Aktifkan kembali mitra Villa prioritas secara bertahap (4 mitra di Desember, 6 mitra di Januari, 8 mitra di Februari) "
+                    "dengan jaminan SLA ketat 2 hari serta monitoring churn mingguan agar tidak terjebak di S1 Status Quo."
+                ),
+                "dampak_yang_diharapkan": f"Mengangkat proyeksi omzet 3 bulan dari {s1_rev} (S1) menuju {s2_rev} (S2, {metrik['s2']['Total_Estimasi_Nota']} nota).",
+            },
+            {
+                "fokus": f"Upselling Layanan Spotting (Potensi S2: {s2_upsell})",
+                "rekomendasi": (
+                    "Terapkan inspeksi noda proaktif saat pick-up linen Villa dan SPA serta tawarkan paket bundling Reguler + Spotting "
+                    "untuk item linen berisiko noda tinggi."
+                ),
+                "dampak_yang_diharapkan": f"Menambah nilai omzet S2 menjadi {s2_upsell} dan mempertahankan kontribusi Spotting di atas 12,64% total omzet.",
+            },
+            {
+                "fokus": f"Akselerasi Musiman Nataru +{lift_str}% (Target S3: {s3_rev})",
+                "rekomendasi": (
+                    "Siapkan kapasitas shift cuci-pengeringan dan stok chemical spotting menghadapi puncak Desember–Februari "
+                    "serta dorong reaktivasi penuh hingga 16 mitra aktif."
+                ),
+                "dampak_yang_diharapkan": f"Membuka peluang pencapaian skenario optimistis S3 sebesar {s3_rev} ({s3_upsell} dengan upsell Spotting).",
+            },
+        ]
+        risiko = (
+            "Catatan: Rekomendasi ini dihasilkan secara otomatis dari baseline analisis Data Science (business_insights_3m.json) "
+            f"karena API Gemini sedang mengalami timeout atau gangguan sementara ({err_detail}). "
+            f"Risiko utama yang perlu dimitigasi adalah kegagalan win-back mitra Villa yang dapat menjatuhkan omzet dari S2 ({s2_rev}) ke S1 Status Quo ({s1_rev}) akibat keterlambatan SLA 2 hari."
+        )
+    else:
+        ringkasan = (
+            "Operasional Bali Puspa Laundry bertumpu pada mitra B2B segmen Villa dan SPA "
+            "dengan rata-rata SLA pengerjaan 2 hari. Momentum musiman akhir tahun/Nataru "
+            "(Desember–Februari) mendorong kenaikan omzet rata-rata +10,68% dibanding bulan normal, "
+            "sementara layanan Spotting (6,71% volume item) berkontribusi signifikan sebesar 12,64% terhadap total omzet."
+        )
+        tren = [
+            "Pelanggan utama berasal dari mitra B2B (Villa dan SPA) yang sangat bergantung pada konsistensi SLA pengerjaan 2 hari.",
+            "Periode musiman Nataru (Desember–Februari) secara historis menaikkan omzet rata-rata +10,68% dibanding bulan normal.",
+            "Layanan Spotting memiliki nilai margin tinggi: hanya 6,71% dari total volume item namun menyumbang 12,64% dari total omzet.",
+        ]
+        strategi = [
+            {
+                "fokus": "Retensi & Pencegahan Churn Mitra B2B (Villa & SPA)",
+                "rekomendasi": (
+                    "Prioritaskan pemantauan mitra B2B yang frekuensi ordernya mulai menurun, berikan jaminan SLA "
+                    "ketat 2 hari, serta tawarkan skema kontrak/paket berkala pasca-Nataru agar mitra kembali aktif mengirim cucian."
+                ),
+                "dampak_yang_diharapkan": "Menjaga retensi mitra B2B inti dan menekan potensi churn pada segmen Villa dan SPA.",
+            },
+            {
+                "fokus": "Upselling Layanan Spotting Bernilai Tinggi",
+                "rekomendasi": (
+                    "Terapkan inspeksi noda proaktif saat pick-up linen Villa/SPA dan tawarkan paket bundling Reguler + Spotting "
+                    "untuk item berisiko noda tinggi seperti handuk, sprei, dan linen spa."
+                ),
+                "dampak_yang_diharapkan": "Meningkatkan porsi volume Spotting di atas 6,71% dan memperbesar kontribusi omzet melampaui 12,64%.",
+            },
+            {
+                "fokus": "Kesiapan Kapasitas Menghadapi Lonjakan Nataru (+10,68%)",
+                "rekomendasi": (
+                    "Atur penjadwalan shift cuci dan pengeringan serta pastikan ketersediaan stok chemical spotting "
+                    "selama periode Desember–Februari agar SLA 2 hari tetap terjaga."
+                ),
+                "dampak_yang_diharapkan": "Menyerap kenaikan omzet musiman +10,68% tanpa mengorbankan ketepatan waktu pengiriman.",
+            },
+        ]
+        risiko = (
+            "Catatan: Rekomendasi ini dihasilkan secara otomatis dari baseline analisis Data Science tim "
+            f"karena API Gemini sedang mengalami timeout atau gangguan sementara ({err_detail}). "
+            "Risiko utama yang perlu diantisipasi adalah keterlambatan SLA 2 hari saat puncak Nataru yang dapat memicu churn mitra B2B."
+        )
+
+    return {
+        "status": "success",
+        "period": period_bersih,
+        "ringkasan_performa": ringkasan,
+        "analisis_tren": tren,
+        "strategi_3_bulan": strategi,
+        "catatan_risiko": risiko,
+    }
+
+
+def _parse_json_response(raw_text: str) -> dict:
+    """Bersihkan wrapper markdown bila ada dan parse JSON hasil Gemini."""
+    cleaned = (raw_text or "").strip()
+    if cleaned.startswith("```"):
+        cleaned = cleaned.strip("`").replace("json", "", 1).strip()
+    parsed = json.loads(cleaned)
+    if not isinstance(parsed, dict):
+        raise ValueError("Respons JSON dari Gemini harus berupa objek JSON.")
+    return parsed
+
+
+@app.post("/api/v1/generate-insight")
+async def generate_insight(payload: Optional[GenerateInsightRequest] = Body(default=None)):
+    req = payload or GenerateInsightRequest()
+    period_bersih = (req.period or "").strip() or "3 bulan ke depan"
+    raw_data_bersih = (req.raw_data or "").strip()
+    ds_notes_bersih = (req.ds_notes or "").strip()
+    summary_kosong = (
+        req.transaction_summary is None
+        or req.transaction_summary == {}
+        or req.transaction_summary == []
+        or (isinstance(req.transaction_summary, str) and not req.transaction_summary.strip())
+    )
+
+    if not raw_data_bersih and summary_kosong and not ds_notes_bersih:
+        raise HTTPException(
+            status_code=400,
+            detail="Data analisis kosong. Harap kirimkan minimal salah satu dari raw_data, transaction_summary, atau ds_notes.",
+        )
+
+    root_span = _start_obs(
+        langfuse_client,
+        name="generate-insight-pipeline",
+        as_type="span",
+        input={
+            "period": period_bersih,
+            "has_raw_data": bool(raw_data_bersih),
+            "has_transaction_summary": not summary_kosong,
+            "has_ds_notes": bool(ds_notes_bersih),
+        },
+    )
+
+    try:
+        ds_data = _muat_proyeksi_bisnis_ds()
+        metrik_ds = _ekstrak_ringkasan_skenario_ds(ds_data)
+
+        bagian_konteks = [f"Periode Analisis & Perencanaan: {period_bersih}"]
+        if metrik_ds:
+            bagian_konteks.append(
+                "Proyeksi Resmi 3 Skenario Data Science (data/business_insights_3m.json):\n"
+                f"- Periode proyeksi: {metrik_ds['periode_proyeksi']} (historis: {metrik_ds['periode_historis']})\n"
+                f"- Silhouette Score segmentasi mitra (K=4): {metrik_ds['silhouette_score_k4']:.4f}\n"
+                f"- Seasonal lift Nataru (Des–Feb): +{metrik_ds['seasonal_lift_pct']:.2f}%\n"
+                f"- S1 Status Quo (Tanpa Intervensi): {_format_juta_idr(metrik_ds['s1']['Total_Proyeksi_Pendapatan'])} "
+                f"({metrik_ds['s1']['Total_Estimasi_Nota']} nota, {metrik_ds['s1']['Total_Estimasi_Item']} item; "
+                f"dengan upsell Spotting: {_format_juta_idr(metrik_ds['s1']['Potensi_Dgn_Upsell_Spotting'])})\n"
+                f"- S2 Realistis (Win-Back Prioritas Villa): {_format_juta_idr(metrik_ds['s2']['Total_Proyeksi_Pendapatan'])} "
+                f"({metrik_ds['s2']['Total_Estimasi_Nota']} nota, {metrik_ds['s2']['Total_Estimasi_Item']} item; "
+                f"dengan upsell Spotting: {_format_juta_idr(metrik_ds['s2']['Potensi_Dgn_Upsell_Spotting'])})\n"
+                f"- S3 Optimistis (Pemulihan Penuh + Nataru): {_format_juta_idr(metrik_ds['s3']['Total_Proyeksi_Pendapatan'])} "
+                f"({metrik_ds['s3']['Total_Estimasi_Nota']} nota, {metrik_ds['s3']['Total_Estimasi_Item']} item; "
+                f"dengan upsell Spotting: {_format_juta_idr(metrik_ds['s3']['Potensi_Dgn_Upsell_Spotting'])})"
+            )
+        if not summary_kosong:
+            summary_teks = (
+                req.transaction_summary
+                if isinstance(req.transaction_summary, str)
+                else json.dumps(req.transaction_summary, ensure_ascii=False, indent=2)
+            )
+            bagian_konteks.append(f"Ringkasan Transaksi:\n{summary_teks}")
+        if raw_data_bersih:
+            bagian_konteks.append(f"Data Mentah:\n{raw_data_bersih}")
+        if ds_notes_bersih:
+            bagian_konteks.append(f"Catatan Data Science:\n{ds_notes_bersih}")
+
+        konteks_gabungan = "\n\n".join(bagian_konteks)
+        prompt = f"""
+        Kamu adalah konsultan bisnis UMKM profesional untuk 'Bali Puspa Laundry', sebuah usaha laundry komersial di Bali dengan layanan cuci Reguler dan Spotting.
+        Gunakan konteks bisnis dan proyeksi Data Science berikut sebagai landasan analisis (pastikan angka proyeksi selaras dengan angka resmi tim Data Science di bawah):
+        - Pelanggan utama adalah mitra B2B (Villa dan SPA) dengan rata-rata SLA pengerjaan 2 hari.
+        - Momentum musiman akhir tahun/Nataru (Desember–Februari) meningkatkan omzet rata-rata +10,68% dibanding bulan normal.
+        - Layanan Spotting (penanganan noda) hanya menyumbang 6,71% dari volume item, namun berkontribusi sebesar 12,64% terhadap total omzet sehingga menjadi prioritas utama upselling.
+        - Fokus utama strategi 3 bulan ke depan adalah retensi/mencegah churn mitra B2B agar kembali aktif mengirim cucian serta memaksimalkan penjualan layanan Spotting.
+        - Jika tersedia angka proyeksi 3 skenario (S1 Status Quo, S2 Realistis Win-Back Villa + upsell Spotting, S3 Optimistis) dan Silhouette Score pada konteks di bawah, cantumkan angka tersebut secara akurat dalam ringkasan performa, analisis tren, dan target dampak strategi.
+
+        Analisis data operasional berikut dan susun insight bisnis serta rencana strategis yang konkret, realistis, dan mudah dieksekusi oleh pemilik usaha UMKM untuk periode '{period_bersih}'.
+
+        {konteks_gabungan}
+
+        Kembalikan HANYA objek JSON valid dengan struktur persis seperti berikut (semua teks dalam bahasa Indonesia yang profesional dan ringkas):
+        {{
+          "status": "success",
+          "period": "{period_bersih}",
+          "ringkasan_performa": "ringkasan kondisi performa bisnis berdasarkan data",
+          "analisis_tren": [
+            "temuan tren utama 1",
+            "temuan tren utama 2"
+          ],
+          "strategi_3_bulan": [
+            {{
+              "fokus": "area fokus strategi (misal: Layanan Spotting / Retensi Villa / Efisiensi Operasional)",
+              "rekomendasi": "langkah aksi spesifik yang dapat diterapkan UMKM",
+              "dampak_yang_diharapkan": "target dampak bisnis yang terukur"
+            }}
+          ],
+          "catatan_risiko": "risiko operasional atau bisnis yang perlu diantisipasi beserta mitigasinya"
+        }}
+        """
+
+        gen_insight = _start_obs(
+            root_span,
+            name="1-gemini-generate-insight",
+            as_type="generation",
+            input=prompt.strip(),
+        )
+        try:
+            raw_text, model_terpakai, usage_dict = _panggil_gemini_json(
+                prompt,
+                temperature=0.3,
+                timeout=30,
+                max_transient_retries=2,
+            )
+            hasil_insight = _parse_json_response(raw_text)
+            _end_obs(
+                gen_insight,
+                model=model_terpakai,
+                output=raw_text,
+                usage_details=usage_dict or None,
+            )
+
+            tren_raw = hasil_insight.get("analisis_tren")
+            if isinstance(tren_raw, list):
+                analisis_tren = [str(item) for item in tren_raw if str(item).strip()]
+            elif tren_raw:
+                analisis_tren = [str(tren_raw)]
+            else:
+                analisis_tren = []
+
+            strategi_raw = hasil_insight.get("strategi_3_bulan")
+            strategi_terstruktur = []
+            if isinstance(strategi_raw, list):
+                for item in strategi_raw:
+                    if isinstance(item, dict):
+                        strategi_terstruktur.append({
+                            "fokus": str(item.get("fokus") or ""),
+                            "rekomendasi": str(item.get("rekomendasi") or ""),
+                            "dampak_yang_diharapkan": str(item.get("dampak_yang_diharapkan") or ""),
+                        })
+
+            final_insight = {
+                "status": "success",
+                "period": str(hasil_insight.get("period") or period_bersih),
+                "ringkasan_performa": str(hasil_insight.get("ringkasan_performa") or ""),
+                "analisis_tren": analisis_tren,
+                "strategi_3_bulan": strategi_terstruktur,
+                "catatan_risiko": str(hasil_insight.get("catatan_risiko") or ""),
+            }
+        except Exception as err_gemini:
+            if _is_transient_gemini_error(err_gemini):
+                _end_obs(gen_insight, level="WARNING", status_message=str(err_gemini))
+                span_fallback = _start_obs(root_span, name="1b-ds-baseline-fallback", as_type="span")
+                final_insight = _bangun_fallback_insight_ds(period_bersih, str(err_gemini), ds_data)
+                _end_obs(span_fallback, output=final_insight)
+            else:
+                _end_obs(gen_insight, level="ERROR", status_message=str(err_gemini))
+                raise RuntimeError(f"Gagal memanggil Gemini API untuk insight bisnis: {err_gemini}")
+
+        if root_span:
+            try:
+                root_span.update(output=final_insight)
+            except Exception:
+                pass
+
+        return final_insight
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        err_str = str(e)
+        if root_span:
+            try:
+                root_span.update(level="ERROR", status_message=err_str, output={"error": err_str})
+            except Exception:
+                pass
+        raise HTTPException(
+            status_code=503,
+            detail=err_str,
+        )
+    finally:
+        _end_obs(root_span)
+        if langfuse_client:
+            try:
+                langfuse_client.flush()
+            except Exception:
+                pass

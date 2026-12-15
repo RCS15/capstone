@@ -1,0 +1,186 @@
+{
+  "pelanggan": {
+    "Jimbaran Bay Spa": "SPA",
+    "Kuta Royal Spa": "SPA",
+    "Lotus Wellness Spa": "SPA",
+    "Nusa Dua Spa": "SPA",
+    "Sanur Reflexology": "SPA",
+    "Seminyak Harmony Spa": "SPA",
+    "Taman Air Spa": "SPA",
+    "Uluwatu Zen Spa": "SPA",
+    "AQUA PERLA": "VILLA",
+    "CANGGU CIRCLE": "VILLA",
+    "CARISSA": "VILLA",
+    "JMP": "VILLA",
+    "LINNS": "VILLA",
+    "PONDOK YOGI": "VILLA",
+    "PURPLE": "VILLA",
+    "VILLA SEPEDA": "VILLA"
+  },
+  "tarif": {
+    "VILLA": {
+      "BAD PAD KING": {
+        "harga_normal": 20000,
+        "harga_spotting": 40000
+      },
+      "BAD PAD SINGLE": {
+        "harga_normal": 15000,
+        "harga_spotting": 30000
+      },
+      "BATH MAT": {
+        "harga_normal": 3000,
+        "harga_spotting": 6000
+      },
+      "BATH TOWEL": {
+        "harga_normal": 4000,
+        "harga_spotting": 8000
+      },
+      "BATHROBE/KIMONO": {
+        "harga_normal": 4000,
+        "harga_spotting": 8000
+      },
+      "BED RUNNER": {
+        "harga_normal": 3000,
+        "harga_spotting": 6000
+      },
+      "BLANKET DOUBLE": {
+        "harga_normal": 15000,
+        "harga_spotting": 30000
+      },
+      "BLANKET SINGLE": {
+        "harga_normal": 10000,
+        "harga_spotting": 20000
+      },
+      "DUVE DOUBLE": {
+        "harga_normal": 15000,
+        "harga_spotting": 30000
+      },
+      "DUVE SINGLE": {
+        "harga_normal": 10000,
+        "harga_spotting": 20000
+      },
+      "FACE TOWEL": {
+        "harga_normal": 1500,
+        "harga_spotting": 3000
+      },
+      "HAND TOWEL": {
+        "harga_normal": 2000,
+        "harga_spotting": 4000
+      },
+      "INNER KING": {
+        "harga_normal": 20000,
+        "harga_spotting": 40000
+      },
+      "INNER SINGLE": {
+        "harga_normal": 15000,
+        "harga_spotting": 30000
+      },
+      "LAP": {
+        "harga_normal": 1500,
+        "harga_spotting": 3000
+      },
+      "NAPKIN": {
+        "harga_normal": 1500,
+        "harga_spotting": 3000
+      },
+      "PILLOW CASE KECIL": {
+        "harga_normal": 1500,
+        "harga_spotting": 3000
+      },
+      "PILLOW PROTECTOR": {
+        "harga_normal": 3000,
+        "harga_spotting": 6000
+      },
+      "POOL TOWEL": {
+        "harga_normal": 5000,
+        "harga_spotting": 10000
+      },
+      "SHEET DOUBLE": {
+        "harga_normal": 7000,
+        "harga_spotting": 14000
+      },
+      "SHEET SINGLE": {
+        "harga_normal": 5000,
+        "harga_spotting": 10000
+      }
+    },
+    "SPA": {
+      "APRON": {
+        "harga_normal": 2500,
+        "harga_spotting": 5000
+      },
+      "BANDAN": {
+        "harga_normal": 1000,
+        "harga_spotting": 2000
+      },
+      "BANTAL": {
+        "harga_normal": 10000,
+        "harga_spotting": 20000
+      },
+      "BATH TOWEL / HANDUK MANDI": {
+        "harga_normal": 3500,
+        "harga_spotting": 7000
+      },
+      "BATMATT / KESET S": {
+        "harga_normal": 2500,
+        "harga_spotting": 5000
+      },
+      "CREADLE / CREADLE COVER": {
+        "harga_normal": 1500,
+        "harga_spotting": 3000
+      },
+      "DRAPING": {
+        "harga_normal": 1500,
+        "harga_spotting": 3000
+      },
+      "FACE TOWEL": {
+        "harga_normal": 1500,
+        "harga_spotting": 3000
+      },
+      "HAND TOWEL / HANDUK TANGAN": {
+        "harga_normal": 1500,
+        "harga_spotting": 3000
+      },
+      "LOBBY DUSTER": {
+        "harga_normal": 5000,
+        "harga_spotting": 10000
+      },
+      "MITT": {
+        "harga_normal": 1500,
+        "harga_spotting": 3000
+      },
+      "NAPKIN / LAP S": {
+        "harga_normal": 1000,
+        "harga_spotting": 2000
+      },
+      "OSHIGIN / SAPU TANGAN": {
+        "harga_normal": 1000,
+        "harga_spotting": 2000
+      },
+      "PILLOW CASES / SARUNG BANTAL B": {
+        "harga_normal": 2000,
+        "harga_spotting": 4000
+      },
+      "PILLOW CASES / SARUNG BANTAL S": {
+        "harga_normal": 1500,
+        "harga_spotting": 3000
+      },
+      "SARUNG": {
+        "harga_normal": 3000,
+        "harga_spotting": 6000
+      },
+      "SARUNG SOFA LL": {
+        "harga_normal": 3500,
+        "harga_spotting": 7000
+      },
+      "SARUNG SOFA S": {
+        "harga_normal": 2000,
+        "harga_spotting": 4000
+      },
+      "YUKATA / KIMONO": {
+        "harga_normal": 3000,
+        "harga_spotting": 6000
+      }
+    }
+  }
+}
