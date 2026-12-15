@@ -7,7 +7,9 @@ import { useRouter } from "next/navigation";
 import {
   Building2,
   Camera,
+  CheckCircle2,
   FileImage,
+  Loader2,
   MapPin,
   Package,
   Phone,
@@ -22,8 +24,7 @@ import { apiRequest, apiRequestAll } from "@/lib/api";
 
 const card =
   "rounded-xl border border-[#e3e9f4] bg-white shadow-[0_2px_8px_rgba(15,39,71,0.04)]";
-const label =
-  "mb-1.5 block text-xs font-semibold text-navy-600";
+const label = "mb-1.5 block text-xs font-semibold text-navy-600";
 const field =
   "w-full rounded-lg border border-line bg-white px-3.5 py-2.5 text-sm text-ink outline-none focus:border-ink focus:ring-2 focus:ring-ink/15";
 
@@ -41,6 +42,14 @@ function getCategoryLabel(category) {
   return category === "villa" ? "Villa" : "Spa";
 }
 
+function normalizeText(value) {
+  return String(value || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 export default function AddTransactionView() {
   const router = useRouter();
   const [retry, setRetry] = useState(0);
@@ -56,6 +65,8 @@ export default function AddTransactionView() {
   const [deliveryDate, setDeliveryDate] = useState(baliToday);
   const [inputMode, setInputMode] = useState("manual");
   const [scanFile, setScanFile] = useState(null);
+  const [scanning, setScanning] = useState(false);
+  const [scanResult, setScanResult] = useState(null);
   const [selectedBarang, setSelectedBarang] = useState("");
   const [items, setItems] = useState([]);
   const [error, setError] = useState("");
@@ -102,7 +113,10 @@ export default function AddTransactionView() {
   }, [retry]);
 
   const availableGoods = useMemo(
-    () => options.goods.filter((barang) => !items.some((item) => item.id_barang === barang.id_barang)),
+    () =>
+      options.goods.filter(
+        (barang) => !items.some((item) => item.id_barang === barang.id_barang)
+      ),
     [items, options.goods]
   );
   const filteredCustomers = useMemo(() => {
@@ -181,8 +195,149 @@ export default function AddTransactionView() {
       file,
       preview: URL.createObjectURL(file),
     });
+    setScanResult(null);
     setError("");
     setSuccess("");
+  }
+
+  async function processScanNota() {
+    if (!scanFile?.file) {
+      setError("Unggah atau foto nota fisik terlebih dahulu.");
+      return;
+    }
+
+    setScanning(true);
+    setError("");
+    setSuccess("");
+
+    try {
+      const formData = new FormData();
+      formData.append("file", scanFile.file);
+
+      const response = await fetch("/api/ai/scan-nota", {
+        method: "POST",
+        body: formData,
+      });
+      const rawResponse = await response.json();
+
+      if (!response.ok) {
+        throw new Error(rawResponse?.message || "Gagal memindai nota.");
+      }
+
+      const data = rawResponse?.data || rawResponse;
+      const engineUsed =
+        rawResponse?.ocr_engine || data?.status_ocr || "AI OCR";
+
+      setScanResult({
+        ...data,
+        ocr_engine: engineUsed,
+      });
+
+      // 1. Cocokkan nama pelanggan dari OCR ke master pelanggan
+      if (data.nama_pelanggan) {
+        const targetCust = normalizeText(data.nama_pelanggan);
+        const matchedCust = options.customers.find((cust) => {
+          const cand = normalizeText(cust.nama_pelanggan);
+          return (
+            cand === targetCust ||
+            cand.includes(targetCust) ||
+            targetCust.includes(cand)
+          );
+        });
+        if (matchedCust) {
+          setCustomerId(matchedCust.id_pelanggan);
+          setCustomerSearch("");
+        } else {
+          setCustomerSearch(data.nama_pelanggan);
+        }
+      }
+
+      // 2. Cocokkan tanggal terima & tanggal kirim jika format YYYY-MM-DD valid
+      const parsedTerima = data.tgl_terima || data.tanggal;
+      if (
+        typeof parsedTerima === "string" &&
+        /^\d{4}-\d{2}-\d{2}$/.test(parsedTerima)
+      ) {
+        setReceiveDate(parsedTerima);
+        if (deliveryDate < parsedTerima) {
+          setDeliveryDate(parsedTerima);
+        }
+      }
+
+      if (
+        typeof data.tgl_kirim === "string" &&
+        /^\d{4}-\d{2}-\d{2}$/.test(data.tgl_kirim)
+      ) {
+        setDeliveryDate(data.tgl_kirim);
+      }
+
+      // 3. Petakan daftar item OCR ke katalog barang aktif
+      const ocrItems = Array.isArray(data.items) ? data.items : [];
+      const mappedMap = new Map();
+
+      for (const rawItem of ocrItems) {
+        const rawName = normalizeText(
+          rawItem.nama_barang || rawItem.nama_item || rawItem.item
+        );
+        if (!rawName) continue;
+
+        const matchedGood = options.goods.find((good) => {
+          const goodName = normalizeText(good.nama_barang);
+          return (
+            goodName === rawName ||
+            goodName.includes(rawName) ||
+            rawName.includes(goodName)
+          );
+        });
+
+        if (!matchedGood) continue;
+
+        const layananText = normalizeText(
+          rawItem.jenis_layanan || rawItem.layanan || ""
+        );
+        const isSpottingOnly = layananText.includes("spot");
+        const fallbackQty = Number(rawItem.qty ?? rawItem.jumlah ?? 0) || 0;
+        const regQty =
+          rawItem.jumlah_reguler !== undefined
+            ? Number(rawItem.jumlah_reguler) || 0
+            : isSpottingOnly
+            ? 0
+            : fallbackQty;
+        const spotQty =
+          rawItem.jumlah_spotting !== undefined
+            ? Number(rawItem.jumlah_spotting) || 0
+            : isSpottingOnly
+            ? fallbackQty
+            : 0;
+
+        const existing = mappedMap.get(matchedGood.id_barang);
+        if (existing) {
+          existing.jumlah_reguler += regQty;
+          existing.jumlah_spotting += spotQty;
+        } else {
+          mappedMap.set(matchedGood.id_barang, {
+            id_barang: matchedGood.id_barang,
+            nama_barang: matchedGood.nama_barang,
+            harga_normal: Number(matchedGood.harga_normal),
+            harga_spotting: Number(matchedGood.harga_spotting),
+            jumlah_reguler: regQty > 0 || spotQty > 0 ? regQty : 1,
+            jumlah_spotting: spotQty,
+          });
+        }
+      }
+
+      if (mappedMap.size > 0) {
+        setItems(Array.from(mappedMap.values()));
+      }
+
+      setSuccess(
+        `Nota berhasil dipindai (${engineUsed}). Periksa hasil isian di bawah sebelum menyimpan transaksi.`
+      );
+    } catch (scanError) {
+      setError(scanError.message || "Terjadi kesalahan saat memindai nota.");
+    } finally {
+      setScanning(false);
+    }
   }
 
   useEffect(
@@ -200,6 +355,7 @@ export default function AddTransactionView() {
     setDeliveryDate(today);
     setInputMode("manual");
     setScanFile(null);
+    setScanResult(null);
     setSelectedBarang("");
     setItems([]);
     setError("");
@@ -228,7 +384,9 @@ export default function AddTransactionView() {
         (item) => item.jumlah_reguler + item.jumlah_spotting <= 0
       )
     ) {
-      setError("Jumlah reguler atau spotting setiap barang harus lebih dari nol.");
+      setError(
+        "Jumlah reguler atau spotting setiap barang harus lebih dari nol."
+      );
       return;
     }
 
@@ -254,6 +412,7 @@ export default function AddTransactionView() {
       setSelectedBarang("");
       setInputMode("manual");
       setScanFile(null);
+      setScanResult(null);
       router.refresh();
     } catch (saveError) {
       setError(saveError.message || "Gagal menyimpan transaksi.");
@@ -313,8 +472,8 @@ export default function AddTransactionView() {
             Tambah Transaksi Laundry Baru
           </h1>
           <p className="mt-1 max-w-2xl text-sm text-navy-600">
-            Input nota secara manual atau siapkan foto nota untuk alur Scan Nota
-            (AI).
+            Input nota secara manual atau pindai foto nota fisik secara otomatis
+            menggunakan AI OCR.
           </p>
         </div>
         <div
@@ -342,8 +501,8 @@ export default function AddTransactionView() {
               )}
               {title}
               {mode === "scan" && (
-                <span className="ml-1.5 rounded-full bg-white/15 px-1.5 py-0.5 text-[9px]">
-                  belum terhubung
+                <span className="ml-1.5 rounded-full bg-emerald-400/20 px-1.5 py-0.5 text-[9px] text-emerald-200">
+                  AI Aktif
                 </span>
               )}
             </button>
@@ -357,7 +516,10 @@ export default function AddTransactionView() {
         </p>
       )}
       {success && (
-        <p role="status" className="rounded-lg bg-mint-soft px-4 py-3 text-sm font-medium text-ink">
+        <p
+          role="status"
+          className="rounded-lg bg-mint-soft px-4 py-3 text-sm font-medium text-ink"
+        >
           {success}{" "}
           <Link href="/transaksi" className="underline">
             Lihat daftar transaksi
@@ -368,19 +530,23 @@ export default function AddTransactionView() {
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1.65fr)_minmax(300px,0.8fr)]">
         <div className="space-y-4">
           {inputMode === "scan" && (
-            <section className={`${card} p-4 lg:p-5`} aria-label="Scan nota fisik">
+            <section
+              className={`${card} p-4 lg:p-5`}
+              aria-label="Scan nota fisik"
+            >
               <div className="flex items-center justify-between gap-3">
                 <div>
                   <h2 className="flex items-center gap-2 font-bold text-[#123d55]">
                     <FileImage className="h-4 w-4 text-[#087a83]" aria-hidden />
-                    Pindai Bon / Nota Fisik
+                    Pindai Bon / Nota Fisik (AI OCR)
                   </h2>
                   <p className="mt-1 text-xs text-navy-600">
-                    Pilih foto nota untuk pratinjau sebelum modul OCR tersedia.
+                    Unggah foto nota yang jelas dan terang, lalu klik Pindai Nota
+                    dengan AI.
                   </p>
                 </div>
-                <span className="rounded-full bg-[#f0f3ff] px-2.5 py-1 text-[10px] font-semibold text-navy-600">
-                  AI belum terhubung
+                <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-[10px] font-semibold text-emerald-700">
+                  AI Terhubung
                 </span>
               </div>
 
@@ -409,14 +575,14 @@ export default function AddTransactionView() {
                         Unggah foto nota fisik
                       </p>
                       <p className="mt-1 text-xs text-navy-600">
-                        Format gambar yang didukung browser.
+                        Format gambar JPG, PNG, atau WEBP.
                       </p>
                     </div>
                   )}
                 </div>
 
                 <div className="flex flex-col justify-center gap-2">
-                  <label className="inline-flex cursor-pointer items-center justify-center gap-2 rounded-lg bg-[#083e56] px-4 py-2.5 text-sm font-semibold text-white">
+                  <label className="inline-flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-line bg-white px-4 py-2.5 text-sm font-semibold text-[#123d55] hover:bg-surface">
                     <Upload className="h-4 w-4" aria-hidden />
                     Unggah Foto Nota
                     <input
@@ -426,7 +592,7 @@ export default function AddTransactionView() {
                       className="sr-only"
                     />
                   </label>
-                  <label className="inline-flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-line bg-white px-4 py-2.5 text-sm font-semibold text-[#123d55]">
+                  <label className="inline-flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-line bg-white px-4 py-2.5 text-sm font-semibold text-[#123d55] hover:bg-surface">
                     <Camera className="h-4 w-4" aria-hidden />
                     Buka Kamera Langsung
                     <input
@@ -437,10 +603,33 @@ export default function AddTransactionView() {
                       className="sr-only"
                     />
                   </label>
+
+                  <button
+                    type="button"
+                    onClick={processScanNota}
+                    disabled={!scanFile || scanning}
+                    className="mt-1 inline-flex items-center justify-center gap-2 rounded-lg bg-[#087a83] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#06636a] disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {scanning ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+                        Memindai Nota...
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles className="h-4 w-4" aria-hidden />
+                        Pindai Nota dengan AI
+                      </>
+                    )}
+                  </button>
+
                   {scanFile && (
                     <button
                       type="button"
-                      onClick={() => setScanFile(null)}
+                      onClick={() => {
+                        setScanFile(null);
+                        setScanResult(null);
+                      }}
                       className="text-xs font-medium text-navy-600 underline"
                     >
                       Hapus foto
@@ -449,15 +638,71 @@ export default function AddTransactionView() {
                 </div>
               </div>
 
-              <p className="mt-3 rounded-lg bg-[#edf6ff] px-3 py-2.5 text-xs text-navy-600">
-                Foto hanya ditampilkan sebagai pratinjau lokal. Belum ada endpoint
-                OCR/klasifikasi di repo, jadi hasil scan tidak dibuat atau dikirim.
-                Gunakan Input Manual untuk mengisi transaksi.
-              </p>
+              {scanResult && (
+                <div className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50/60 p-3.5 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="flex items-center gap-1.5 font-bold text-[#123d55]">
+                      <CheckCircle2
+                        className="h-4 w-4 text-emerald-600"
+                        aria-hidden
+                      />
+                      Hasil Ekstraksi AI OCR ({scanResult.ocr_engine || "Berhasil"})
+                    </p>
+                    {scanResult.nomor_nota && (
+                      <span className="rounded bg-white px-2 py-0.5 font-mono font-semibold text-ink">
+                        No. Nota: {scanResult.nomor_nota}
+                      </span>
+                    )}
+                  </div>
+                  <div className="mt-2 grid gap-2 sm:grid-cols-3 text-navy-600">
+                    <div>
+                      <span className="text-[11px]">Pelanggan Terbaca:</span>
+                      <p className="font-semibold text-ink">
+                        {scanResult.nama_pelanggan || "-"}
+                      </p>
+                    </div>
+                    <div>
+                      <span className="text-[11px]">Tanggal Terima:</span>
+                      <p className="font-semibold text-ink">
+                        {scanResult.tgl_terima || scanResult.tanggal || "-"}
+                      </p>
+                    </div>
+                    <div>
+                      <span className="text-[11px]">Total Terbaca OCR:</span>
+                      <p className="font-semibold text-ink">
+                        {formatRupiah(
+                          scanResult.total_keseluruhan ?? scanResult.total_harga
+                        )}
+                      </p>
+                    </div>
+                  </div>
+                  {Array.isArray(scanResult.items) && scanResult.items.length > 0 && (
+                    <p className="mt-2 text-[11px] text-navy-600">
+                      Item terbaca:{" "}
+                      <span className="font-medium text-ink">
+                        {scanResult.items
+                          .map(
+                            (it) =>
+                              `${it.nama_barang || it.nama_item} (${
+                                (it.jumlah_reguler || 0) +
+                                (it.jumlah_spotting || 0) ||
+                                it.qty ||
+                                1
+                              } pcs)`
+                          )
+                          .join(", ")}
+                      </span>
+                    </p>
+                  )}
+                </div>
+              )}
             </section>
           )}
 
-          <section className={`${card} overflow-hidden`} aria-label="Daftar item cucian">
+          <section
+            className={`${card} overflow-hidden`}
+            aria-label="Daftar item cucian"
+          >
             <div className="flex flex-wrap items-center justify-between gap-3 p-4 lg:px-5">
               <div>
                 <h2 className="font-bold text-[#123d55]">Daftar Item Cucian</h2>
@@ -525,7 +770,11 @@ export default function AddTransactionView() {
                       "Subtotal",
                       "Aksi",
                     ].map((heading) => (
-                      <th key={heading} scope="col" className="px-3 py-3 font-semibold">
+                      <th
+                        key={heading}
+                        scope="col"
+                        className="px-3 py-3 font-semibold"
+                      >
                         {heading}
                       </th>
                     ))}
@@ -577,13 +826,17 @@ export default function AddTransactionView() {
                       <td className="w-36 whitespace-nowrap px-2 py-2 text-[11px]">
                         <div className="grid gap-1">
                           <div className="flex items-center justify-between gap-2">
-                            <span className="text-[10px] text-navy-400">Reg.</span>
+                            <span className="text-[10px] text-navy-400">
+                              Reg.
+                            </span>
                             <span className="font-medium text-navy-600">
                               {formatRupiah(item.harga_normal)}
                             </span>
                           </div>
                           <div className="flex items-center justify-between gap-2">
-                            <span className="text-[10px] text-navy-400">Spot.</span>
+                            <span className="text-[10px] text-navy-400">
+                              Spot.
+                            </span>
                             <span className="font-medium text-navy-600">
                               {formatRupiah(item.harga_spotting)}
                             </span>
@@ -619,12 +872,15 @@ export default function AddTransactionView() {
                   {!items.length && (
                     <tr>
                       <td colSpan={7} className="px-4 py-12 text-center">
-                        <Package className="mx-auto h-8 w-8 text-navy-400" aria-hidden />
+                        <Package
+                          className="mx-auto h-8 w-8 text-navy-400"
+                          aria-hidden
+                        />
                         <p className="mt-2 font-semibold text-[#123d55]">
                           Belum ada item layanan yang ditambahkan
                         </p>
                         <p className="mt-1 text-xs text-navy-600">
-                          Pilih barang dari katalog untuk mulai menghitung biaya.
+                          Pilih barang dari katalog atau gunakan Scan Nota (AI).
                         </p>
                       </td>
                     </tr>
@@ -677,7 +933,8 @@ export default function AddTransactionView() {
                   key={customer.id_pelanggan}
                   value={customer.id_pelanggan}
                 >
-                  {customer.nama_pelanggan} — {getCategoryLabel(customer.kategori)}
+                  {customer.nama_pelanggan} —{" "}
+                  {getCategoryLabel(customer.kategori)}
                 </option>
               ))}
             </select>
@@ -753,14 +1010,12 @@ export default function AddTransactionView() {
                 />
               </div>
             </div>
-
-            <p className="mt-4 rounded-lg bg-amber-50 p-3 text-xs text-amber-800">
-              Catatan transaksi belum dapat disimpan. Endpoint saat ini belum
-              menerima field `catatan_transaksi`.
-            </p>
           </section>
 
-          <section className={`${card} p-4 lg:p-5`} aria-label="Ringkasan transaksi">
+          <section
+            className={`${card} p-4 lg:p-5`}
+            aria-label="Ringkasan transaksi"
+          >
             <div className="flex items-center justify-between">
               <h2 className="font-bold text-[#123d55]">Rincian Perhitungan</h2>
               <span className="rounded bg-[#e8f4f7] px-2 py-1 text-[10px] font-semibold text-[#087a83]">
