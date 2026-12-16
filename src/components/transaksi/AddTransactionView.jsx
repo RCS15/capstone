@@ -5,6 +5,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
+  AlertCircle,
   Building2,
   Camera,
   CheckCircle2,
@@ -28,6 +29,20 @@ const label = "mb-1.5 block text-xs font-semibold text-navy-600";
 const field =
   "w-full rounded-lg border border-line bg-white px-3.5 py-2.5 text-sm text-ink outline-none focus:border-ink focus:ring-2 focus:ring-ink/15";
 
+const OCR_CATALOG_ALIASES = {
+  "sheet single": ["sheet single", "sheet s", "sheet"],
+  "sheet double": ["sheet double", "sheet d", "sheet b"],
+  "pillow case kecil": ["pillow cases s", "pillow case s", "pillow case kecil"],
+  "pillow case besar": ["pillow cases b", "pillow case b", "pillow case besar"],
+  "bath mat": ["bath mat s", "bath mat b", "bath mat"],
+  "bed pad single": ["bed pad s", "bad pad s", "bed pad single"],
+  "bed pad besar": ["bad pad b", "bed pad b", "bed pad besar"],
+  "duvet cover single": ["duve cover s", "duvet cover s", "duvet cover single"],
+  "duvet cover double": ["duve cover d", "duvet cover d", "duvet cover double"],
+  "bed runner": ["bed runer", "bed runner"],
+  "cushion pillow": ["cossion pillow", "cushion pillow"],
+};
+
 function baliToday() {
   return new Intl.DateTimeFormat("sv-SE", {
     timeZone: "Asia/Makassar",
@@ -48,6 +63,51 @@ function normalizeText(value) {
     .replace(/[^a-z0-9\s]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+function findMatchingGood(rawItem, goods) {
+  const candidates = [];
+  const primaryName = normalizeText(
+    rawItem.nama_barang || rawItem.nama_item || rawItem.item
+  );
+  const originalText = normalizeText(rawItem.teks_asli);
+
+  if (primaryName) {
+    candidates.push(primaryName);
+    if (OCR_CATALOG_ALIASES[primaryName]) {
+      candidates.push(...OCR_CATALOG_ALIASES[primaryName]);
+    }
+  }
+  if (originalText && !candidates.includes(originalText)) {
+    candidates.push(originalText);
+    if (OCR_CATALOG_ALIASES[originalText]) {
+      candidates.push(...OCR_CATALOG_ALIASES[originalText]);
+    }
+  }
+
+  if (!candidates.length) return null;
+
+  // 1. Prioritaskan exact match sesuai urutan kandidat & alias
+  for (const candidate of candidates) {
+    const exact = goods.find(
+      (good) => normalizeText(good.nama_barang) === candidate
+    );
+    if (exact) return exact;
+  }
+
+  // 2. Partial match aman (hindari mencocokkan varian "sheet double" ke "sheet")
+  const blockedPartial = new Set(["sheet"]);
+  for (const candidate of candidates) {
+    if (blockedPartial.has(candidate)) continue;
+    const partial = goods.find((good) => {
+      const goodName = normalizeText(good.nama_barang);
+      if (blockedPartial.has(goodName)) return false;
+      return goodName.includes(candidate) || candidate.includes(goodName);
+    });
+    if (partial) return partial;
+  }
+
+  return null;
 }
 
 export default function AddTransactionView() {
@@ -228,11 +288,6 @@ export default function AddTransactionView() {
       const engineUsed =
         rawResponse?.ocr_engine || data?.status_ocr || "AI OCR";
 
-      setScanResult({
-        ...data,
-        ocr_engine: engineUsed,
-      });
-
       // 1. Cocokkan nama pelanggan dari OCR ke master pelanggan
       if (data.nama_pelanggan) {
         const targetCust = normalizeText(data.nama_pelanggan);
@@ -274,23 +329,15 @@ export default function AddTransactionView() {
       // 3. Petakan daftar item OCR ke katalog barang aktif
       const ocrItems = Array.isArray(data.items) ? data.items : [];
       const mappedMap = new Map();
+      const unmatchedItems = [];
 
       for (const rawItem of ocrItems) {
-        const rawName = normalizeText(
-          rawItem.nama_barang || rawItem.nama_item || rawItem.item
-        );
-        if (!rawName) continue;
-
-        const matchedGood = options.goods.find((good) => {
-          const goodName = normalizeText(good.nama_barang);
-          return (
-            goodName === rawName ||
-            goodName.includes(rawName) ||
-            rawName.includes(goodName)
-          );
-        });
-
-        if (!matchedGood) continue;
+        const labelItem =
+          rawItem.teks_asli ||
+          rawItem.nama_barang ||
+          rawItem.nama_item ||
+          rawItem.item;
+        if (!labelItem) continue;
 
         const layananText = normalizeText(
           rawItem.jenis_layanan || rawItem.layanan || ""
@@ -310,6 +357,14 @@ export default function AddTransactionView() {
             ? fallbackQty
             : 0;
 
+        const matchedGood = findMatchingGood(rawItem, options.goods);
+        if (!matchedGood) {
+          unmatchedItems.push(
+            `${labelItem} (${regQty + spotQty || 1} pcs)`
+          );
+          continue;
+        }
+
         const existing = mappedMap.get(matchedGood.id_barang);
         if (existing) {
           existing.jumlah_reguler += regQty;
@@ -325,6 +380,12 @@ export default function AddTransactionView() {
           });
         }
       }
+
+      setScanResult({
+        ...data,
+        ocr_engine: engineUsed,
+        unmatchedItems,
+      });
 
       if (mappedMap.size > 0) {
         setItems(Array.from(mappedMap.values()));
@@ -694,6 +755,19 @@ export default function AddTransactionView() {
                       </span>
                     </p>
                   )}
+                  {Array.isArray(scanResult.unmatchedItems) &&
+                    scanResult.unmatchedItems.length > 0 && (
+                      <p className="mt-2 flex items-start gap-1.5 rounded-lg bg-amber-50 px-2.5 py-2 text-[11px] font-medium text-amber-800">
+                        <AlertCircle
+                          className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600"
+                          aria-hidden
+                        />
+                        <span>
+                          Belum terdaftar di katalog aktif database:{" "}
+                          <strong>{scanResult.unmatchedItems.join(", ")}</strong>
+                        </span>
+                      </p>
+                    )}
                 </div>
               )}
             </section>

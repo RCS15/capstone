@@ -53,18 +53,17 @@ app.add_middleware(
 
 
 def preprocess_image(image_bytes: bytes) -> dict:
-    """Perkecil resolusi, pertajam kontras, dan kompres ke JPEG ringan agar OCR cepat."""
+    """Jaga warna asli (RGB) agar tinta pena biru/hitam jelas, pertajam kontras, dan kompres ke JPEG."""
     img = Image.open(io.BytesIO(image_bytes))
     img = ImageOps.exif_transpose(img)
     if img.mode != "RGB":
         img = img.convert("RGB")
-    img.thumbnail((900, 900))
-    img = ImageOps.grayscale(img)
+    img.thumbnail((1600, 1600))
     enhancer = ImageEnhance.Contrast(img)
-    img = enhancer.enhance(1.5)
+    img = enhancer.enhance(1.25)
 
     buffer = io.BytesIO()
-    img.save(buffer, format="JPEG", quality=80, optimize=True)
+    img.save(buffer, format="JPEG", quality=85, optimize=True)
     return {
         "mime_type": "image/jpeg",
         "data": buffer.getvalue()
@@ -129,7 +128,7 @@ def ekstrak_dengan_local_ocr(image_bytes: bytes) -> dict:
     img = ImageOps.exif_transpose(img)
     if img.mode != "RGB":
         img = img.convert("RGB")
-    img.thumbnail((1200, 1200))
+    img.thumbnail((1400, 1400))
 
     hasil_deteksi, _ = local_ocr_engine(np.array(img))
     if not hasil_deteksi:
@@ -196,9 +195,10 @@ def ekstrak_dengan_local_ocr(image_bytes: bytes) -> dict:
         if any(k in baris_lower for k in kata_abaikan):
             continue
 
-        # 4. Ekstrak nama barang & angka kuantitas (1..500, menghindari nominal harga ribuan)
-        angka_list = [int(n) for n in re.findall(r"\b\d+\b", baris) if 1 <= int(n) <= 500]
-        teks_barang = re.sub(r"[^A-Za-z\s/()-]", " ", baris)
+        # 4. Ekstrak nama barang & angka kuantitas wajar (1..100, abaikan harga ribuan/pecahan titik)
+        baris_tanpa_ribuan = re.sub(r"\b\d{1,3}(?:[.,]\d{3})+\b", " ", baris)
+        angka_list = [int(n) for n in re.findall(r"\b\d+\b", baris_tanpa_ribuan) if 1 <= int(n) <= 100]
+        teks_barang = re.sub(r"[^A-Za-z\s/()-]", " ", baris_tanpa_ribuan)
         teks_barang = re.sub(r"\s+", " ", teks_barang).strip()
 
         if len(teks_barang) >= 3 and angka_list:
@@ -230,37 +230,54 @@ def _is_transient_gemini_error(err: Exception) -> bool:
     return any(m in msg or m in cls_name for m in markers)
 
 
-def _panggil_gemini_json(
-    contents: Any,
-    *,
-    temperature: float = 0.1,
-    timeout: int = 20,
-    max_transient_retries: int = 2,
-) -> tuple[str, str, dict]:
-    """Panggil Gemini dengan structured JSON output, retry ringan 503/504/timeout, dan auto-fallback model flash."""
-    kandidat_model = [
-        "gemini-2.5-flash",
-        "gemini-2.5-flash-lite",
-        "gemini-2.0-flash",
-    ]
+_CACHED_FLASH_MODELS: list[str] | None = None
 
+
+def _daftar_model_flash() -> list[str]:
+    """Ambil daftar kandidat model Flash aktif (di-cache sekali agar tidak memperlambat request)."""
+    global _CACHED_FLASH_MODELS
+    if _CACHED_FLASH_MODELS is not None:
+        return _CACHED_FLASH_MODELS
+
+    kandidat = [
+        "gemini-2.5-flash",
+        "gemini-3.8-flash",
+        "gemini-2.5-flash-lite",
+    ]
     try:
         for m in genai.list_models():
             if "generateContent" in m.supported_generation_methods and "flash" in m.name:
                 nama_bersih = m.name.replace("models/", "")
-                if nama_bersih not in kandidat_model and "tts" not in nama_bersih and "image" not in nama_bersih:
-                    kandidat_model.append(nama_bersih)
+                if (
+                    nama_bersih not in kandidat
+                    and "tts" not in nama_bersih
+                    and "image" not in nama_bersih
+                    and "2.0" not in nama_bersih
+                ):
+                    kandidat.append(nama_bersih)
     except Exception:
         pass
 
-    error_terakhir = None
+    _CACHED_FLASH_MODELS = kandidat[:5]
+    return _CACHED_FLASH_MODELS
+
+
+def _panggil_gemini_json(
+    contents: Any,
+    *,
+    temperature: float = 0.1,
+    timeout: int = 30,
+    max_transient_retries: int = 2,
+) -> tuple[str, str, dict]:
+    """Panggil Gemini dengan structured JSON output, retry ringan 503/504/timeout, dan auto-fallback model flash."""
+    semua_error: list[str] = []
     retry_tersisa = max_transient_retries
     gen_config = genai.types.GenerationConfig(
         temperature=temperature,
         response_mime_type="application/json",
     )
 
-    for nama_model in kandidat_model[:4]:
+    for nama_model in _daftar_model_flash():
         while True:
             try:
                 model = genai.GenerativeModel(
@@ -281,14 +298,14 @@ def _panggil_gemini_json(
                     }
                 return response.text.strip(), nama_model, usage_dict
             except Exception as e:
-                error_terakhir = e
                 if retry_tersisa > 0 and _is_transient_gemini_error(e):
                     retry_tersisa -= 1
                     time.sleep(2)
                     continue
+                semua_error.append(f"[{nama_model}] {e}")
                 break
 
-    raise RuntimeError(f"Gemini tidak tersedia sementara: {error_terakhir}")
+    raise RuntimeError(" | ".join(semua_error))
 
 
 def panggil_gemini_ocr(prompt: str, image_part: dict) -> tuple[str, str, dict]:
@@ -296,7 +313,7 @@ def panggil_gemini_ocr(prompt: str, image_part: dict) -> tuple[str, str, dict]:
     return _panggil_gemini_json(
         [prompt, image_part],
         temperature=0.1,
-        timeout=20,
+        timeout=40,
         max_transient_retries=2,
     )
 
@@ -365,6 +382,7 @@ async def scan_nota(file: UploadFile = File(...)):
         Baca foto nota transaksi ini dan ekstrak informasinya ke dalam format JSON murni tanpa teks tambahan.
         Perhatikan bahwa di nota laundry biasanya terdapat kolom jumlah cucian Reguler (Normal) dan Spotting (noda).
         Jika hanya ada satu kolom jumlah tanpa keterangan spotting, masukkan seluruh jumlah ke qty_reguler dan isi qty_spotting dengan 0.
+        Jangan tertukar antara kolom JML (jumlah pcs) dengan kolom HARGA atau TOTAL rupiah.
 
         Gunakan struktur JSON berikut:
         {
@@ -400,6 +418,7 @@ async def scan_nota(file: UploadFile = File(...)):
                 usage_details=usage_dict or None,
             )
         except Exception as err_gemini:
+            print(f"[SCAN-NOTA GEMINI ERROR] {err_gemini}")
             _end_obs(gen_ocr, level="WARNING", status_message=str(err_gemini))
             engine_dipakai = "local-ocr-fallback"
             span_fallback = _start_obs(root_span, name="2b-local-ocr-fallback", as_type="span")
@@ -787,11 +806,11 @@ async def generate_insight(payload: Optional[GenerateInsightRequest] = Body(defa
         prompt = f"""
         Kamu adalah konsultan bisnis UMKM profesional untuk 'Bali Puspa Laundry', sebuah usaha laundry komersial di Bali dengan layanan cuci Reguler dan Spotting.
         Gunakan konteks bisnis dan proyeksi Data Science berikut sebagai landasan analisis (pastikan angka proyeksi selaras dengan angka resmi tim Data Science di bawah):
-        - Pelanggan utama adalah mitra B2B (Villa dan SPA) dengan rata-rata SLA pengerjaan 2 hari.
-        - Momentum musiman akhir tahun/Nataru (Desember–Februari) meningkatkan omzet rata-rata +10,68% dibanding bulan normal.
-        - Layanan Spotting (penanganan noda) hanya menyumbang 6,71% dari volume item, namun berkontribusi sebesar 12,64% terhadap total omzet sehingga menjadi prioritas utama upselling.
-        - Fokus utama strategi 3 bulan ke depan adalah retensi/mencegah churn mitra B2B agar kembali aktif mengirim cucian serta memaksimalkan penjualan layanan Spotting.
-        - Jika tersedia angka proyeksi 3 skenario (S1 Status Quo, S2 Realistis Win-Back Villa + upsell Spotting, S3 Optimistis) dan Silhouette Score pada konteks di bawah, cantumkan angka tersebut secara akurat dalam ringkasan performa, analisis tren, dan target dampak strategi.
+- Pelanggan utama adalah mitra B2B (Villa dan SPA) dengan rata-rata SLA pengerjaan 2 hari.
+- Momentum musiman akhir tahun/Nataru (Desember–Februari) meningkatkan omzet rata-rata +10,68% dibanding bulan normal.
+- Layanan Spotting (penanganan noda) hanya menyumbang 6,71% dari volume item, namun berkontribusi sebesar 12,64% terhadap total omzet sehingga menjadi prioritas utama upselling.
+- Fokus utama strategi 3 bulan ke depan adalah retensi/mencegah churn mitra B2B agar kembali aktif mengirim cucian serta memaksimalkan penjualan layanan Spotting.
+- Jika tersedia angka proyeksi 3 skenario (S1 Status Quo, S2 Realistis Win-Back Villa + upsell Spotting, S3 Optimistis) dan Silhouette Score pada konteks di bawah, cantumkan angka tersebut secara akurat dalam ringkasan performa, analisis tren, dan target dampak strategi.
 
         Analisis data operasional berikut dan susun insight bisnis serta rencana strategis yang konkret, realistis, dan mudah dieksekusi oleh pemilik usaha UMKM untuk periode '{period_bersih}'.
 
