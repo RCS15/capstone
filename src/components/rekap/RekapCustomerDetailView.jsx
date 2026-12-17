@@ -341,24 +341,32 @@ export default function RekapCustomerDetailView({
           className={`${CARD} space-y-6 p-4 lg:p-8 print:border-0 print:p-0 print:shadow-none`}
           aria-label="Nota tagihan bulanan"
         >
-          <header className="flex flex-wrap items-start justify-between gap-4 border-b border-line pb-5">
-            <div>
-              <p className="text-sm font-bold uppercase tracking-wider text-[#087a83]">
-                Bali Puspa Laundry
-              </p>
-              <h2 className="mt-2 text-2xl font-bold text-[#123d55]">
-                Nota Tagihan Bulanan
-              </h2>
-              <p className="mt-1 text-sm text-navy-600">
-                No. Tagihan: {invoiceNumber}
-              </p>
+          <header className="flex flex-col gap-5 border-b border-line pb-5 sm:flex-row sm:items-start sm:justify-between">
+            <div className="flex items-center gap-3">
+              <div>
+                <p className="text-xs font-bold uppercase tracking-wider text-[#087a83]">
+                  Bali Puspa Laundry
+                </p>
+                <h2 className="mt-1 text-xl font-bold text-[#123d55] sm:text-2xl">
+                  Nota Tagihan Bulanan
+                </h2>
+              </div>
             </div>
-            <div className="text-sm sm:text-right">
-              <p className="font-semibold text-navy-600">Periode tagihan</p>
-              <p className="mt-1 text-lg font-bold text-[#123d55]">
-                {periodLabel}
-              </p>
-            </div>
+            <div className="flex flex-wrap items-center gap-3">
+              <dl className="grid min-w-0 flex-1 grid-cols-2 gap-x-5 rounded-lg border border-line bg-[#f8fafc] px-4 py-3 text-sm sm:flex-none">
+                <div className="min-w-0">
+                  <dt className="text-xs text-navy-600">No. Tagihan</dt>
+                  <dd className="mt-1 break-all font-semibold text-[#123d55]">
+                    {invoiceNumber}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-navy-600">Periode</dt>
+                  <dd className="mt-1 font-semibold text-[#123d55]">
+                    {periodLabel}
+                  </dd>
+                </div>
+              </dl>
             <button
               type="button"
               onClick={() => window.print()}
@@ -367,6 +375,7 @@ export default function RekapCustomerDetailView({
               <Printer className="h-4 w-4" aria-hidden />
               Cetak nota bulanan
             </button>
+            </div>
           </header>
 
           <div className="grid gap-5 sm:grid-cols-2">
@@ -404,7 +413,7 @@ export default function RekapCustomerDetailView({
             <table className="w-full min-w-[560px] text-left text-sm print:min-w-0">
               <thead className="bg-[#f2f4ff] text-xs uppercase tracking-wide text-navy-600">
                 <tr>
-                  {["Tanggal", "No. Nota", "Jumlah (PCS)", "Total per hari (Rp)"].map((heading) => (
+                  {["Tanggal", "No. Nota", "Jumlah (PCS)", "Total (Rp)"].map((heading) => (
                     <th
                       key={heading}
                       scope="col"
@@ -454,10 +463,6 @@ export default function RekapCustomerDetailView({
               <p className="flex justify-between gap-4 text-lg font-bold text-[#123d55]">
                 <span>Total tagihan bulanan</span>
                 <span>{formatRupiah(totalTagihan)}</span>
-              </p>
-              <p className="mt-2 text-xs text-navy-600">
-                Total mengikuti akumulasi nilai transaksi pada database untuk
-                periode {periodLabel}.
               </p>
             </div>
           </div>
