@@ -45,35 +45,23 @@ export function sumTransactionTotals(transactions) {
   );
 }
 
-export function groupTransactionDetails(transactions) {
+export function groupTransactionsByDay(transactions) {
   const grouped = new Map();
 
   for (const transaction of transactions) {
-    for (const detail of transaction.detail ?? []) {
-      const barang = normalizeCustomer(detail.barang);
-      const nama = barang?.nama_barang ?? "Barang tidak tersedia";
-      const idBarang = barang?.id_barang ?? detail.id_barang ?? nama;
-      const hargaNormal = Number(detail.harga_normal) || 0;
-      const hargaSpotting = Number(detail.harga_spotting) || 0;
-      const key = `${idBarang}|${hargaNormal}|${hargaSpotting}`;
-      const row = grouped.get(key) ?? {
-        id: key,
-        nama,
-        jumlahReguler: 0,
-        jumlahSpotting: 0,
-        hargaNormal,
-        hargaSpotting,
-        subtotal: 0,
-      };
+    const tanggal = transaction.tgl_terima || "";
+    const row = grouped.get(tanggal) ?? {
+      tanggal,
+      nomorNota: [],
+      jumlahPcs: 0,
+      total: 0,
+    };
 
-      row.jumlahReguler += Number(detail.jumlah_reguler) || 0;
-      row.jumlahSpotting += Number(detail.jumlah_spotting) || 0;
-      row.subtotal += Number(detail.total_harga_barang) || 0;
-      grouped.set(key, row);
-    }
+    if (transaction.nomor_nota) row.nomorNota.push(transaction.nomor_nota);
+    row.jumlahPcs += Number(transaction.total_item) || 0;
+    row.total += Number(transaction.total_keseluruhan) || 0;
+    grouped.set(tanggal, row);
   }
 
-  return [...grouped.values()].sort(
-    (a, b) => a.nama.localeCompare(b.nama) || a.hargaNormal - b.hargaNormal
-  );
+  return [...grouped.values()].sort((a, b) => a.tanggal.localeCompare(b.tanggal));
 }

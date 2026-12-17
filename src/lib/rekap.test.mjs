@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  groupTransactionDetails,
+  groupTransactionsByDay,
   getTransactionDateRange,
   groupTransactionsByCustomer,
   sumTransactionTotals,
@@ -45,54 +45,40 @@ test("monthly rekap uses exact month boundaries and sums backend amounts", () =>
   assert.equal(grouped.get("customer-b").totalTagihan, 0);
 });
 
-test("monthly invoice combines same item and price across transaction notes", () => {
-  const details = groupTransactionDetails([
+test("monthly invoice groups notes by day and sums daily quantity and amount", () => {
+  const days = groupTransactionsByDay([
     {
-      detail: [
-        {
-          id_barang: "item-a",
-          barang: { id_barang: "item-a", nama_barang: "Handuk" },
-          jumlah_reguler: 2,
-          jumlah_spotting: 1,
-          harga_normal: 1000,
-          harga_spotting: 1500,
-          total_harga_barang: 3500,
-        },
-      ],
+      tgl_terima: "2026-11-02",
+      nomor_nota: "BP-003",
+      total_item: 4,
+      total_keseluruhan: 700,
     },
     {
-      detail: [
-        {
-          id_barang: "item-a",
-          barang: [{ id_barang: "item-a", nama_barang: "Handuk" }],
-          jumlah_reguler: 3,
-          jumlah_spotting: 0,
-          harga_normal: 1000,
-          harga_spotting: 1500,
-          total_harga_barang: 3000,
-        },
-        {
-          id_barang: "item-a",
-          barang: { id_barang: "item-a", nama_barang: "Handuk" },
-          jumlah_reguler: 1,
-          jumlah_spotting: 0,
-          harga_normal: 1200,
-          harga_spotting: 1500,
-          total_harga_barang: 1200,
-        },
-      ],
+      tgl_terima: "2026-11-01",
+      nomor_nota: "BP-002",
+      total_item: 2,
+      total_keseluruhan: 150,
+    },
+    {
+      tgl_terima: "2026-11-01",
+      nomor_nota: "BP-001",
+      total_item: 3,
+      total_keseluruhan: 350,
     },
   ]);
 
-  assert.equal(details.length, 2);
-  assert.deepEqual(details[0], {
-    id: "item-a|1000|1500",
-    nama: "Handuk",
-    jumlahReguler: 5,
-    jumlahSpotting: 1,
-    hargaNormal: 1000,
-    hargaSpotting: 1500,
-    subtotal: 6500,
-  });
-  assert.equal(details[1].subtotal, 1200);
+  assert.deepEqual(days, [
+    {
+      tanggal: "2026-11-01",
+      nomorNota: ["BP-002", "BP-001"],
+      jumlahPcs: 5,
+      total: 500,
+    },
+    {
+      tanggal: "2026-11-02",
+      nomorNota: ["BP-003"],
+      jumlahPcs: 4,
+      total: 700,
+    },
+  ]);
 });

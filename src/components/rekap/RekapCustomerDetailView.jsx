@@ -14,7 +14,7 @@ import {
 import Badge from "@/components/ui/Badge";
 import { apiRequest, apiRequestAll } from "@/lib/api";
 import {
-  groupTransactionDetails,
+  groupTransactionsByDay,
   getTransactionDateRange,
   sumTransactionTotals,
 } from "@/lib/rekap";
@@ -78,6 +78,24 @@ function formatRupiah(value) {
   }).format(Number(value) || 0);
 }
 
+function formatDate(value) {
+  if (!value) return "—";
+  const date = new Date(`${value}T00:00:00.000Z`);
+  if (Number.isNaN(date.getTime())) return "—";
+
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("id-ID", {
+      day: "numeric",
+      month: "short",
+      year: "2-digit",
+      timeZone: "UTC",
+    })
+      .formatToParts(date)
+      .map(({ type, value: part }) => [type, part])
+  );
+  return `${parts.day}-${parts.month}-${parts.year}`;
+}
+
 function getCategoryLabel(category) {
   if (!category) return "—";
   return (
@@ -125,26 +143,12 @@ export default function RekapCustomerDetailView({
           }),
         ]);
 
-        const detailedTransactions = [];
-        for (let index = 0; index < transactions.length; index += 5) {
-          const batch = transactions.slice(index, index + 5);
-          const results = await Promise.all(
-            batch.map((transaction) =>
-              apiRequest(
-                `/api/transaksi/${encodeURIComponent(transaction.nomor_nota)}`,
-                { signal: controller.signal }
-              )
-            )
-          );
-          detailedTransactions.push(...results.map((result) => result.data));
-        }
-
         if (active) {
           setState({
             status: "success",
             data: {
               customer: customerResult.data,
-              transactions: detailedTransactions,
+              transactions,
             },
             error: "",
           });
@@ -170,7 +174,7 @@ export default function RekapCustomerDetailView({
     (total, transaction) => total + (Number(transaction.total_item) || 0),
     0
   );
-  const invoiceItems = groupTransactionDetails(transactions);
+  const dailyTransactions = groupTransactionsByDay(transactions);
   const categoryLabel = getCategoryLabel(customer?.kategori);
   const periodLabel = getPeriodLabel(period);
   const invoiceNumber = `BPL-${period.tahun}${period.bulan}-${id
@@ -397,21 +401,14 @@ export default function RekapCustomerDetailView({
           </div>
 
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[700px] text-left text-sm print:min-w-0">
+            <table className="w-full min-w-[560px] text-left text-sm print:min-w-0">
               <thead className="bg-[#f2f4ff] text-xs uppercase tracking-wide text-navy-600">
                 <tr>
-                  {[
-                    "Barang",
-                    "Jumlah reguler",
-                    "Jumlah spotting",
-                    "Harga normal",
-                    "Harga spotting",
-                    "Subtotal",
-                  ].map((heading) => (
+                  {["Tanggal", "No. Nota", "Jumlah (PCS)", "Total per hari (Rp)"].map((heading) => (
                     <th
                       key={heading}
                       scope="col"
-                      className="px-3 py-3 font-semibold print:px-1 print:py-2"
+                      className="px-4 py-3 font-semibold print:px-2 print:py-2"
                     >
                       {heading}
                     </th>
@@ -419,32 +416,32 @@ export default function RekapCustomerDetailView({
                 </tr>
               </thead>
               <tbody className="divide-y divide-line">
-                {invoiceItems.map((item) => (
-                  <tr key={item.id}>
-                    <td className="px-3 py-3 font-medium text-[#123d55] print:px-1 print:py-2">
-                      {item.nama}
+                {dailyTransactions.map((day) => (
+                  <tr key={day.tanggal}>
+                    <td className="whitespace-nowrap px-4 py-3 font-medium text-[#123d55] print:px-2 print:py-2">
+                      {formatDate(day.tanggal)}
                     </td>
-                    <td className="px-3 py-3 print:px-1 print:py-2">
-                      {formatNumber(item.jumlahReguler)}
+                    <td className="px-4 py-3 print:px-2 print:py-2">
+                      {day.nomorNota.length
+                        ? day.nomorNota.map((nomor) => (
+                            <span key={nomor} className="block">
+                              {nomor}
+                            </span>
+                          ))
+                        : "—"}
                     </td>
-                    <td className="px-3 py-3 print:px-1 print:py-2">
-                      {formatNumber(item.jumlahSpotting)}
+                    <td className="px-4 py-3 print:px-2 print:py-2">
+                      {formatNumber(day.jumlahPcs)}
                     </td>
-                    <td className="whitespace-nowrap px-3 py-3 print:px-1 print:py-2">
-                      {formatRupiah(item.hargaNormal)}
-                    </td>
-                    <td className="whitespace-nowrap px-3 py-3 print:px-1 print:py-2">
-                      {formatRupiah(item.hargaSpotting)}
-                    </td>
-                    <td className="whitespace-nowrap px-3 py-3 font-semibold text-[#123d55] print:px-1 print:py-2">
-                      {formatRupiah(item.subtotal)}
+                    <td className="whitespace-nowrap px-4 py-3 font-semibold text-[#123d55] print:px-2 print:py-2">
+                      {formatNumber(day.total)}
                     </td>
                   </tr>
                 ))}
-                {invoiceItems.length === 0 && (
+                {dailyTransactions.length === 0 && (
                   <tr>
-                    <td colSpan={6} className="px-4 py-8 text-center text-navy-600">
-                      Rincian barang tidak tersedia untuk periode ini.
+                    <td colSpan={4} className="px-4 py-8 text-center text-navy-600">
+                      Tidak ada transaksi untuk periode ini.
                     </td>
                   </tr>
                 )}
@@ -464,6 +461,24 @@ export default function RekapCustomerDetailView({
               </p>
             </div>
           </div>
+
+          <footer className="grid gap-8 border-t border-line pt-5 text-sm text-[#123d55] sm:grid-cols-2 print:break-inside-avoid">
+            <section aria-label="Informasi rekening pembayaran">
+              <p className="font-bold">Informasi pembayaran</p>
+              <p className="mt-2 font-semibold">BCA</p>
+              <p>No. Rekening: 7700349157</p>
+              <p>a.n. Ni Putu Puspa Chandra Sari</p>
+            </section>
+            <section
+              aria-label="Tanda tangan"
+              className="text-left sm:text-center"
+            >
+              <p className="font-bold uppercase">Bali Puspa Laundry</p>
+              <p className="mt-1 text-xs text-navy-600">Tanda tangan</p>
+              <div className="mx-auto h-16 max-w-56 border-b border-[#123d55]" />
+              <p className="mt-2 font-semibold uppercase">Ni Nyoman Yastini</p>
+            </section>
+          </footer>
         </article>
       )}
     </div>
