@@ -19,13 +19,13 @@ const btnDark =
 
 export default function AnalitikView() {
   const [periode, setPeriode] = useState("3 bulan ke depan");
-  const [segar, setSegar] = useState(false);
   const [loading, setLoading] = useState(false);
   const [insight, setInsight] = useState(null);
   const [insightError, setInsightError] = useState("");
 
   async function refresh(targetPeriod = periode) {
     setLoading(true);
+    setInsight(null);
     setInsightError("");
     try {
       const response = await fetch("/api/ai/generate-insight", {
@@ -38,6 +38,8 @@ export default function AnalitikView() {
         setInsightError(
           response.status === 429
             ? "Layanan AI sedang mencapai batas penggunaan. Silakan coba lagi nanti."
+            : response.status === 422
+            ? data?.message || "Belum ada transaksi dalam 90 hari terakhir."
             : response.status >= 500
             ? "Layanan AI sedang tidak tersedia. Silakan coba beberapa saat lagi."
             : "Analisis AI gagal dimuat. Silakan coba lagi."
@@ -45,7 +47,6 @@ export default function AnalitikView() {
         return;
       }
       setInsight(data);
-      setSegar(true);
     } catch {
       setInsightError("Terjadi gangguan saat memuat analisis AI. Silakan coba lagi.");
     } finally {
@@ -131,11 +132,11 @@ export default function AnalitikView() {
             </span>
             <div>
               <h2 className="text-xl font-bold text-ink">
-                AI Insights &amp; Audit Otomatis (Sinergi DS &amp; Gemini Engine)
+                AI Insights &amp; Analisis Transaksi
               </h2>
               <p className="mt-1 text-sm text-navy-600">
-                Rekomendasi strategi bisnis 3 bulan ke depan, pemantauan anomali
-                IQR, dan evaluasi akurasi OCR nota fisik.
+                Rekomendasi strategi bisnis berdasarkan transaksi aktual dari
+                database.
               </p>
             </div>
           </div>
@@ -159,12 +160,21 @@ export default function AnalitikView() {
               <Sparkles className="h-5 w-5 text-brand-600" aria-hidden />
               Rekomendasi Strategi Bisnis AI ({periode})
             </h3>
-            {segar && (
+            {insight && (
               <span className="text-xs font-medium text-brand-600">
-                Diperbarui dari model AI &amp; proyeksi DS
+                Diperbarui berdasarkan data transaksi aktual
               </span>
             )}
           </div>
+          {insight?.data_source && (
+            <p className="mt-2 text-xs text-navy-600">
+              Sumber: transaksi database {insight.data_source.period.start} s.d.{" "}
+              {insight.data_source.period.end} ·{" "}
+              {insight.data_source.transaction_count.toLocaleString("id-ID")}{" "}
+              nota · omzet Rp{" "}
+              {Number(insight.data_source.revenue_idr).toLocaleString("id-ID")}
+            </p>
+          )}
 
           {insightError && (
             <div

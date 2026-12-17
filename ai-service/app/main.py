@@ -9,7 +9,7 @@ import joblib
 import numpy as np
 from fastapi import FastAPI, UploadFile, File, HTTPException, Body
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel
 from dotenv import load_dotenv
 import google.generativeai as genai
 from PIL import Image, ImageOps, ImageEnhance
@@ -542,27 +542,6 @@ class GenerateInsightRequest(BaseModel):
     transaction_summary: Optional[Any] = None
     ds_notes: Optional[str] = None
 
-    model_config = ConfigDict(
-        json_schema_extra={
-            "example": {
-                "period": "3 bulan ke depan",
-                "transaction_summary": {
-                    "total_nota": 1500,
-                    "segmen_utama": {"VILLA": 995, "SPA": 505},
-                    "sla_rata_rata_hari": 2,
-                    "kenaikan_omzet_nataru_persen": 10.68,
-                    "layanan_spotting": {
-                        "porsi_volume_persen": 6.71,
-                        "kontribusi_omzet_persen": 12.64,
-                    },
-                    "top_items": ["FACE TOWEL", "BATH TOWEL", "BAD PAD SINGLE"],
-                },
-                "raw_data": "Mitra utama berasal dari segmen Villa dan SPA di Bali dengan rata-rata penyelesaian 2 hari.",
-                "ds_notes": "Fokuskan retensi mitra B2B untuk mencegah churn pasca-Nataru serta dorong upselling layanan Spotting.",
-            }
-        }
-    )
-
 
 INSIGHT_3M_PATH = os.path.join(BASE_DIR, "data", "business_insights_3m.json")
 
@@ -738,6 +717,98 @@ def _parse_json_response(raw_text: str) -> dict:
     return parsed
 
 
+def _format_rupiah(nilai: float | int) -> str:
+    return f"Rp{float(nilai):,.0f}".replace(",", ".")
+
+
+def _build_database_fallback(period: str, summary: Any) -> dict:
+    data = summary if isinstance(summary, dict) else {}
+    transaction_data = data.get("transactions") or {}
+    partner_data = data.get("partners") or {}
+    service_data = data.get("services") or {}
+    data_period = data.get("data_period") or {}
+    total_nota = int(transaction_data.get("count") or 0)
+    total_omzet = float(transaction_data.get("revenue_idr") or 0)
+    total_mitra = int(partner_data.get("active_count") or 0)
+    monthly = transaction_data.get("monthly") or []
+    top_items = data.get("top_items") or []
+    period_label = (
+        f"{data_period.get('start', '?')} s.d. {data_period.get('end', '?')}"
+    )
+
+    ringkasan = (
+        f"Pada periode data {period_label}, database mencatat {total_nota} nota "
+        f"dengan omzet {_format_rupiah(total_omzet)} dari {total_mitra} mitra aktif."
+    )
+    tren = [
+        f"Rata-rata nilai transaksi tercatat sebesar "
+        f"{_format_rupiah(transaction_data.get('average_order_value_idr') or 0)}."
+    ]
+    if len(monthly) >= 2:
+        previous, latest = monthly[-2], monthly[-1]
+        tren.append(
+            f"Omzet bulan {latest.get('month')} adalah "
+            f"{_format_rupiah(latest.get('revenue_idr') or 0)}, dibanding "
+            f"{_format_rupiah(previous.get('revenue_idr') or 0)} pada "
+            f"{previous.get('month')}."
+        )
+    else:
+        tren.append(
+            "Data yang tersedia belum cukup untuk membandingkan tren antarbulan."
+        )
+
+    spotting_share = float(
+        service_data.get("spotting_volume_share_percent") or 0
+    )
+    if spotting_share:
+        tren.append(
+            f"Volume layanan Spotting tercatat {spotting_share:.1f}% dari "
+            "total item pada periode data."
+        )
+
+    top_item_names = [
+        str(item.get("name"))
+        for item in top_items[:3]
+        if isinstance(item, dict) and item.get("name")
+    ]
+    strategi = [
+        {
+            "fokus": "Evaluasi tren transaksi aktual",
+            "rekomendasi": (
+                "Tinjau perubahan jumlah nota dan omzet bulanan pada ringkasan "
+                "database sebelum menetapkan target periode berikutnya."
+            ),
+            "dampak_yang_diharapkan": (
+                "Target bisnis ditetapkan berdasarkan transaksi yang benar-benar tercatat."
+            ),
+        },
+        {
+            "fokus": "Ketersediaan item dengan volume tertinggi",
+            "rekomendasi": (
+                f"Pantau kebutuhan item teratas: {', '.join(top_item_names)}."
+                if top_item_names
+                else "Lengkapi pencatatan detail item untuk mengetahui kebutuhan utama."
+            ),
+            "dampak_yang_diharapkan": (
+                "Ketersediaan operasional selaras dengan volume item pada data aktual."
+            ),
+        },
+    ]
+    risiko = (
+        f"Ringkasan ini berdasarkan transaksi database periode {period_label}; "
+        "hasilnya merupakan dasar rekomendasi, bukan jaminan proyeksi."
+    )
+
+    return {
+        "status": "success",
+        "period": period,
+        "ringkasan_performa": ringkasan,
+        "analisis_tren": tren,
+        "strategi_3_bulan": strategi,
+        "catatan_risiko": risiko,
+    }
+
+
 @app.post("/api/v1/generate-insight")
 async def generate_insight(payload: Optional[GenerateInsightRequest] = Body(default=None)):
     req = payload or GenerateInsightRequest()
@@ -770,26 +841,10 @@ async def generate_insight(payload: Optional[GenerateInsightRequest] = Body(defa
     )
 
     try:
-        ds_data = _muat_proyeksi_bisnis_ds()
-        metrik_ds = _ekstrak_ringkasan_skenario_ds(ds_data)
-
-        bagian_konteks = [f"Periode Analisis & Perencanaan: {period_bersih}"]
-        if metrik_ds:
-            bagian_konteks.append(
-                "Proyeksi Resmi 3 Skenario Data Science (data/business_insights_3m.json):\n"
-                f"- Periode proyeksi: {metrik_ds['periode_proyeksi']} (historis: {metrik_ds['periode_historis']})\n"
-                f"- Silhouette Score segmentasi mitra (K=4): {metrik_ds['silhouette_score_k4']:.4f}\n"
-                f"- Seasonal lift Nataru (Des–Feb): +{metrik_ds['seasonal_lift_pct']:.2f}%\n"
-                f"- S1 Status Quo (Tanpa Intervensi): {_format_juta_idr(metrik_ds['s1']['Total_Proyeksi_Pendapatan'])} "
-                f"({metrik_ds['s1']['Total_Estimasi_Nota']} nota, {metrik_ds['s1']['Total_Estimasi_Item']} item; "
-                f"dengan upsell Spotting: {_format_juta_idr(metrik_ds['s1']['Potensi_Dgn_Upsell_Spotting'])})\n"
-                f"- S2 Realistis (Win-Back Prioritas Villa): {_format_juta_idr(metrik_ds['s2']['Total_Proyeksi_Pendapatan'])} "
-                f"({metrik_ds['s2']['Total_Estimasi_Nota']} nota, {metrik_ds['s2']['Total_Estimasi_Item']} item; "
-                f"dengan upsell Spotting: {_format_juta_idr(metrik_ds['s2']['Potensi_Dgn_Upsell_Spotting'])})\n"
-                f"- S3 Optimistis (Pemulihan Penuh + Nataru): {_format_juta_idr(metrik_ds['s3']['Total_Proyeksi_Pendapatan'])} "
-                f"({metrik_ds['s3']['Total_Estimasi_Nota']} nota, {metrik_ds['s3']['Total_Estimasi_Item']} item; "
-                f"dengan upsell Spotting: {_format_juta_idr(metrik_ds['s3']['Potensi_Dgn_Upsell_Spotting'])})"
-            )
+        bagian_konteks = [
+            f"Periode target rekomendasi: {period_bersih}",
+            "Gunakan hanya ringkasan transaksi aktual berikut sebagai sumber fakta:",
+        ]
         if not summary_kosong:
             summary_teks = (
                 req.transaction_summary
@@ -804,15 +859,10 @@ async def generate_insight(payload: Optional[GenerateInsightRequest] = Body(defa
 
         konteks_gabungan = "\n\n".join(bagian_konteks)
         prompt = f"""
-        Kamu adalah konsultan bisnis UMKM profesional untuk 'Bali Puspa Laundry', sebuah usaha laundry komersial di Bali dengan layanan cuci Reguler dan Spotting.
-        Gunakan konteks bisnis dan proyeksi Data Science berikut sebagai landasan analisis (pastikan angka proyeksi selaras dengan angka resmi tim Data Science di bawah):
-- Pelanggan utama adalah mitra B2B (Villa dan SPA) dengan rata-rata SLA pengerjaan 2 hari.
-- Momentum musiman akhir tahun/Nataru (Desember–Februari) meningkatkan omzet rata-rata +10,68% dibanding bulan normal.
-- Layanan Spotting (penanganan noda) hanya menyumbang 6,71% dari volume item, namun berkontribusi sebesar 12,64% terhadap total omzet sehingga menjadi prioritas utama upselling.
-- Fokus utama strategi 3 bulan ke depan adalah retensi/mencegah churn mitra B2B agar kembali aktif mengirim cucian serta memaksimalkan penjualan layanan Spotting.
-- Jika tersedia angka proyeksi 3 skenario (S1 Status Quo, S2 Realistis Win-Back Villa + upsell Spotting, S3 Optimistis) dan Silhouette Score pada konteks di bawah, cantumkan angka tersebut secara akurat dalam ringkasan performa, analisis tren, dan target dampak strategi.
-
-        Analisis data operasional berikut dan susun insight bisnis serta rencana strategis yang konkret, realistis, dan mudah dieksekusi oleh pemilik usaha UMKM untuk periode '{period_bersih}'.
+Kamu adalah konsultan bisnis UMKM profesional untuk Bali Puspa Laundry.
+Susun rekomendasi bisnis berdasarkan angka aktual dalam konteks berikut untuk periode target '{period_bersih}'.
+Jangan menambahkan angka, tren, SLA, segmen, atau fakta yang tidak ada pada konteks.
+Bedakan fakta historis dari saran atau proyeksi. Jika data tidak cukup untuk menyimpulkan tren, nyatakan keterbatasannya.
 
         {konteks_gabungan}
 
@@ -887,8 +937,12 @@ async def generate_insight(payload: Optional[GenerateInsightRequest] = Body(defa
         except Exception as err_gemini:
             if _is_transient_gemini_error(err_gemini):
                 _end_obs(gen_insight, level="WARNING", status_message=str(err_gemini))
-                span_fallback = _start_obs(root_span, name="1b-ds-baseline-fallback", as_type="span")
-                final_insight = _bangun_fallback_insight_ds(period_bersih, str(err_gemini), ds_data)
+                span_fallback = _start_obs(
+                    root_span, name="1b-database-summary-fallback", as_type="span"
+                )
+                final_insight = _build_database_fallback(
+                    period_bersih, req.transaction_summary
+                )
                 _end_obs(span_fallback, output=final_insight)
             else:
                 _end_obs(gen_insight, level="ERROR", status_message=str(err_gemini))
