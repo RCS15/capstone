@@ -54,21 +54,19 @@ export async function POST(request) {
       return NextResponse.json(
         {
           message:
-            data?.detail ||
-            data?.message ||
-            "Gagal menghasilkan insight dari AI Service.",
+            response.status === 429
+              ? "Layanan AI sedang mencapai batas penggunaan."
+              : "Gagal menghasilkan insight dari AI Service. Silakan coba lagi.",
         },
         { status: response.status }
       );
     }
 
     return NextResponse.json(data);
-  } catch (error) {
+  } catch {
     return NextResponse.json(
       {
-        message:
-          "Tidak dapat terhubung ke server AI Service (pastikan FastAPI port 8000 aktif).",
-        error: error.message,
+        message: "Layanan AI tidak dapat dihubungi saat ini. Silakan coba lagi.",
       },
       { status: 502 }
     );
