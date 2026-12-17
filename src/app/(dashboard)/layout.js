@@ -15,9 +15,9 @@ export default async function DashboardLayout({ children }) {
   return (
     <div className="flex min-h-screen flex-1">
       <Sidebar />
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className="flex min-w-0 flex-1 flex-col print:block">
         <Header />
-        <main className="flex-1 pb-20 lg:pb-0">{children}</main>
+        <main className="flex-1 pb-20 lg:pb-0 print:pb-0">{children}</main>
       </div>
       <MobileNav />
     </div>
