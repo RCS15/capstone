@@ -5,17 +5,16 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
-  Building2,
   CalendarDays,
   MapPin,
-  Package,
   Phone,
+  Printer,
   RefreshCw,
-  Wallet,
 } from "lucide-react";
 import Badge from "@/components/ui/Badge";
 import { apiRequest, apiRequestAll } from "@/lib/api";
 import {
+  groupTransactionDetails,
   getTransactionDateRange,
   sumTransactionTotals,
 } from "@/lib/rekap";
@@ -77,21 +76,6 @@ function formatRupiah(value) {
     currency: "IDR",
     maximumFractionDigits: 2,
   }).format(Number(value) || 0);
-}
-
-function formatDate(value) {
-  if (!value) return "—";
-  const date = new Date(`${value}T00:00:00Z`);
-  return Number.isNaN(date.getTime())
-    ? "—"
-    : new Intl.DateTimeFormat("id-ID", {
-        dateStyle: "medium",
-        timeZone: "UTC",
-      }).format(date);
-}
-
-function normalizeRelation(value) {
-  return Array.isArray(value) ? value[0] ?? null : value;
 }
 
 function getCategoryLabel(category) {
@@ -186,8 +170,13 @@ export default function RekapCustomerDetailView({
     (total, transaction) => total + (Number(transaction.total_item) || 0),
     0
   );
+  const invoiceItems = groupTransactionDetails(transactions);
   const categoryLabel = getCategoryLabel(customer?.kategori);
   const periodLabel = getPeriodLabel(period);
+  const invoiceNumber = `BPL-${period.tahun}${period.bulan}-${id
+    .replace(/-/g, "")
+    .slice(0, 8)
+    .toUpperCase()}`;
 
   function applyPeriod(event) {
     event.preventDefault();
@@ -204,8 +193,8 @@ export default function RekapCustomerDetailView({
   const backHref = `/rekapitulasi?bulan=${period.bulan}&tahun=${period.tahun}`;
 
   return (
-    <div className="space-y-4 bg-[#f0f3ff] p-3 lg:p-5">
-      <header className={`${CARD} p-4 lg:p-5`}>
+    <div className="space-y-4 bg-[#f0f3ff] p-3 lg:p-5 print:bg-white print:p-0">
+      <header className={`${CARD} p-4 lg:p-5 print:hidden`}>
         <Link
           href={backHref}
           className="inline-flex items-center gap-1.5 text-sm font-medium text-navy-600 hover:text-ink"
@@ -216,7 +205,7 @@ export default function RekapCustomerDetailView({
         <div className="mt-3 flex flex-wrap items-start justify-between gap-3">
           <div>
             <p className="text-xs font-semibold uppercase tracking-wide text-[#087a83]">
-              Rekapitulasi / Detail pelanggan
+              Rekapitulasi / Nota bulanan
             </p>
             <h1 className="mt-1 text-2xl font-bold text-[#123d55] lg:text-3xl">
               {customer?.nama_pelanggan ?? "Detail Rekap Pelanggan"}
@@ -249,7 +238,10 @@ export default function RekapCustomerDetailView({
         )}
       </header>
 
-      <section className={`${CARD} p-4 lg:p-5`} aria-label="Filter periode rekap">
+      <section
+        className={`${CARD} p-4 lg:p-5 print:hidden`}
+        aria-label="Filter periode rekap"
+      >
         <div className="flex items-center gap-2">
           <CalendarDays className="h-4 w-4 text-[#087a83]" aria-hidden />
           <h2 className="font-bold text-[#123d55]">Periode tagihan</h2>
@@ -305,8 +297,11 @@ export default function RekapCustomerDetailView({
       </section>
 
       {state.status === "error" && (
-        <div role="alert" className="rounded-lg bg-red-50 p-4 text-sm text-danger">
-          Gagal memuat detail rekap: {state.error}
+        <div
+          role="alert"
+          className="rounded-lg bg-red-50 p-4 text-sm text-danger print:hidden"
+        >
+          Gagal memuat nota bulanan: {state.error}
           <div className="mt-2 flex gap-3">
             <button
               type="button"
@@ -325,133 +320,152 @@ export default function RekapCustomerDetailView({
         </div>
       )}
 
-      <section
-        aria-label="Ringkasan tagihan periode"
-        className="grid gap-3 sm:grid-cols-3"
-      >
-        {[
-          ["Total tagihan", formatRupiah(totalTagihan), Wallet],
-          ["Jumlah transaksi", formatNumber(transactions.length), CalendarDays],
-          ["Jumlah item", formatNumber(totalItem), Package],
-        ].map(([label, value, Icon]) => (
-          <div key={label} className={`${CARD} p-4`}>
-            <p className="flex items-center justify-between text-xs font-semibold uppercase tracking-wide text-navy-600">
-              {label}
-              <Icon className="h-4 w-4 text-[#128b8b]" aria-hidden />
-            </p>
-            <p className="mt-3 text-xl font-bold text-[#123d55]">
-              {state.status === "success" ? value : "—"}
-            </p>
-            <p className="mt-1 text-xs text-navy-600">{periodLabel}</p>
-          </div>
-        ))}
-      </section>
-
-      <section className="space-y-3" aria-label="Rincian transaksi bulanan">
-        <div>
-          <h2 className="text-base font-bold text-[#123d55]">
-            Rincian transaksi
-          </h2>
-          <p className="mt-1 text-xs text-navy-600">
-            Nilai nota mengikuti `total_keseluruhan` dari backend.
-          </p>
+      {state.status === "loading" && (
+        <div role="status" className={`${CARD} p-8 text-center text-sm text-navy-600 print:hidden`}>
+          Menyiapkan nota bulanan...
         </div>
-        {state.status === "loading" && (
-          <div role="status" className={`${CARD} p-8 text-center text-sm text-navy-600`}>
-            Memuat transaksi dan rincian barang...
-          </div>
-        )}
-        {state.status === "success" && transactions.length === 0 && (
-          <div className={`${CARD} p-8 text-center text-sm text-navy-600`}>
-            Tidak ada transaksi untuk pelanggan ini pada {periodLabel}.
-          </div>
-        )}
-        {state.status === "success" &&
-          transactions.map((transaction) => (
-            <article
-              key={transaction.nomor_nota}
-              className={`${CARD} overflow-hidden`}
-            >
-              <header className="flex flex-wrap items-start justify-between gap-3 p-4 lg:px-5">
-                <div>
-                  <h3 className="font-bold text-[#123d55]">
-                    Nota {transaction.nomor_nota}
-                  </h3>
-                  <p className="mt-1 text-xs text-navy-600">
-                    Diterima {formatDate(transaction.tgl_terima)}
-                    {transaction.tgl_kirim
-                      ? ` · Dikirim ${formatDate(transaction.tgl_kirim)}`
-                      : ""}
-                  </p>
-                </div>
-                <div className="text-left sm:text-right">
-                  <p className="text-xs text-navy-600">Total transaksi</p>
-                  <p className="font-bold text-[#123d55]">
-                    {formatRupiah(transaction.total_keseluruhan)}
-                  </p>
-                  <p className="text-xs text-navy-600">
-                    {formatNumber(transaction.total_item)} item
-                  </p>
-                </div>
-              </header>
+      )}
 
-              <div className="overflow-x-auto">
-                <table className="w-full min-w-[700px] text-left text-sm">
-                  <thead className="bg-[#f2f4ff] text-xs uppercase tracking-wide text-navy-600">
-                    <tr>
-                      {[
-                        "Barang",
-                        "Jumlah reguler",
-                        "Jumlah spotting",
-                        "Harga normal",
-                        "Harga spotting",
-                        "Subtotal",
-                      ].map((heading) => (
-                        <th key={heading} scope="col" className="px-4 py-3 font-semibold">
-                          {heading}
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-line">
-                    {(transaction.detail ?? []).map((item) => {
-                      const barang = normalizeRelation(item.barang);
-                      return (
-                        <tr key={item.id_detail}>
-                          <td className="px-4 py-3 font-medium text-[#123d55]">
-                            {barang?.nama_barang ?? "Barang tidak tersedia"}
-                          </td>
-                          <td className="px-4 py-3">
-                            {formatNumber(item.jumlah_reguler)}
-                          </td>
-                          <td className="px-4 py-3">
-                            {formatNumber(item.jumlah_spotting)}
-                          </td>
-                          <td className="whitespace-nowrap px-4 py-3">
-                            {formatRupiah(item.harga_normal)}
-                          </td>
-                          <td className="whitespace-nowrap px-4 py-3">
-                            {formatRupiah(item.harga_spotting)}
-                          </td>
-                          <td className="whitespace-nowrap px-4 py-3 font-semibold text-[#123d55]">
-                            {formatRupiah(item.total_harga_barang)}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                    {!(transaction.detail ?? []).length && (
-                      <tr>
-                        <td colSpan={6} className="px-4 py-8 text-center text-navy-600">
-                          Rincian barang tidak tersedia untuk nota ini.
-                        </td>
-                      </tr>
-                    )}
-                  </tbody>
-                </table>
+      {state.status === "success" && transactions.length === 0 && (
+        <div className={`${CARD} p-8 text-center text-sm text-navy-600 print:hidden`}>
+          Tidak ada transaksi untuk pelanggan ini pada {periodLabel}.
+        </div>
+      )}
+
+      {state.status === "success" && transactions.length > 0 && (
+        <article
+          className={`${CARD} space-y-6 p-4 lg:p-8 print:border-0 print:p-0 print:shadow-none`}
+          aria-label="Nota tagihan bulanan"
+        >
+          <header className="flex flex-wrap items-start justify-between gap-4 border-b border-line pb-5">
+            <div>
+              <p className="text-sm font-bold uppercase tracking-wider text-[#087a83]">
+                Bali Puspa Laundry
+              </p>
+              <h2 className="mt-2 text-2xl font-bold text-[#123d55]">
+                Nota Tagihan Bulanan
+              </h2>
+              <p className="mt-1 text-sm text-navy-600">
+                No. Tagihan: {invoiceNumber}
+              </p>
+            </div>
+            <div className="text-sm sm:text-right">
+              <p className="font-semibold text-navy-600">Periode tagihan</p>
+              <p className="mt-1 text-lg font-bold text-[#123d55]">
+                {periodLabel}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="inline-flex items-center gap-2 rounded-lg bg-[#083e56] px-4 py-2.5 text-sm font-semibold text-white print:hidden"
+            >
+              <Printer className="h-4 w-4" aria-hidden />
+              Cetak nota bulanan
+            </button>
+          </header>
+
+          <div className="grid gap-5 sm:grid-cols-2">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-wide text-navy-600">
+                Ditagihkan kepada
+              </p>
+              <p className="mt-1 font-bold text-[#123d55]">
+                {customer?.nama_pelanggan}
+              </p>
+              <p className="text-sm text-navy-600">{categoryLabel}</p>
+              {customer?.alamat && (
+                <p className="mt-1 text-sm text-navy-600">{customer.alamat}</p>
+              )}
+              {customer?.no_telepon && (
+                <p className="text-sm text-navy-600">{customer.no_telepon}</p>
+              )}
+            </div>
+            <div className="rounded-lg bg-[#f2f4ff] p-4">
+              <p className="text-xs font-semibold uppercase tracking-wide text-navy-600">
+                Ringkasan tagihan
+              </p>
+              <div className="mt-2 flex justify-between gap-4 text-sm">
+                <span>Jumlah transaksi</span>
+                <b>{formatNumber(transactions.length)}</b>
               </div>
-            </article>
-          ))}
-      </section>
+              <div className="mt-1 flex justify-between gap-4 text-sm">
+                <span>Jumlah item</span>
+                <b>{formatNumber(totalItem)}</b>
+              </div>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[700px] text-left text-sm print:min-w-0">
+              <thead className="bg-[#f2f4ff] text-xs uppercase tracking-wide text-navy-600">
+                <tr>
+                  {[
+                    "Barang",
+                    "Jumlah reguler",
+                    "Jumlah spotting",
+                    "Harga normal",
+                    "Harga spotting",
+                    "Subtotal",
+                  ].map((heading) => (
+                    <th
+                      key={heading}
+                      scope="col"
+                      className="px-3 py-3 font-semibold print:px-1 print:py-2"
+                    >
+                      {heading}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-line">
+                {invoiceItems.map((item) => (
+                  <tr key={item.id}>
+                    <td className="px-3 py-3 font-medium text-[#123d55] print:px-1 print:py-2">
+                      {item.nama}
+                    </td>
+                    <td className="px-3 py-3 print:px-1 print:py-2">
+                      {formatNumber(item.jumlahReguler)}
+                    </td>
+                    <td className="px-3 py-3 print:px-1 print:py-2">
+                      {formatNumber(item.jumlahSpotting)}
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-3 print:px-1 print:py-2">
+                      {formatRupiah(item.hargaNormal)}
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-3 print:px-1 print:py-2">
+                      {formatRupiah(item.hargaSpotting)}
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-3 font-semibold text-[#123d55] print:px-1 print:py-2">
+                      {formatRupiah(item.subtotal)}
+                    </td>
+                  </tr>
+                ))}
+                {invoiceItems.length === 0 && (
+                  <tr>
+                    <td colSpan={6} className="px-4 py-8 text-center text-navy-600">
+                      Rincian barang tidak tersedia untuk periode ini.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="flex justify-end border-t border-line pt-4">
+            <div className="w-full max-w-sm">
+              <p className="flex justify-between gap-4 text-lg font-bold text-[#123d55]">
+                <span>Total tagihan bulanan</span>
+                <span>{formatRupiah(totalTagihan)}</span>
+              </p>
+              <p className="mt-2 text-xs text-navy-600">
+                Total mengikuti akumulasi nilai transaksi pada database untuk
+                periode {periodLabel}.
+              </p>
+            </div>
+          </div>
+        </article>
+      )}
     </div>
   );
 }
