@@ -11,6 +11,60 @@ Folder ini berisi seluruh dataset yang digunakan dalam proyek capstone **Bali Pu
 | `daftar_harga_barang.csv` | Primer UMKM | Daftar harga resmi Bali Puspa Laundry yang dikonversi ke CSV | Acuan harga satuan, tarif *spotting*, dan validasi nominal transaksi |
 | `daftar_villa_spa.csv` | Campuran: Primer UMKM & Dummy / Sintetis | Gabungan daftar pelanggan asli dan data tambahan buatan tim | Master data pelanggan untuk standardisasi nama dan pengelompokan kategori VILLA/SPA |
 
+## Kamus Data (Data Dictionary)
+
+### 1. `transaksi_nota_clean.csv` (Header Nota)
+Berisi 1.500 baris ringkasan transaksi periode 1 Desember 2025 – 30 November 2026.
+
+| Nama Kolom | Tipe Data | Deskripsi | Contoh Nilai / Rentang |
+| :--- | :--- | :--- | :--- |
+| `Nomor Nota` | `int64` | Nomor unik identifikasi setiap nota transaksi (*Primary Key*) | `1` – `1500` |
+| `Kategori` | `object` / `category` | Kategori segmen pelanggan mitra | `VILLA`, `SPA` |
+| `Nama Villa / SPA` | `object` / `category` | Nama mitra pelanggan (16 mitra unik) | `AQUA PERLA`, `CARISSA`, `LINNS`, dll. |
+| `Tgl Terima` | `datetime64[ns]` | Tanggal cucian diterima dari mitra | `2025-12-01` – `2026-11-30` |
+| `Tgl Kirim` | `datetime64[ns]` | Tanggal cucian selesai dan dikirim kembali ke mitra | `2025-12-02` – `2026-12-03` |
+| `Total Item` | `int64` | Total keseluruhan kuantitas barang/linen dalam satu nota | `1` – `110` pcs |
+| `Total Keseluruhan` | `int64` | Total tagihan keseluruhan untuk satu nota (Rupiah) | `1000` – `1305000` |
+| `Bulan_Tahun` | `period[M]` | Kolom bantu periode bulan dan tahun transaksi (dari `Tgl Terima`) | `2025-12` – `2026-11` |
+
+### 2. `detail_barang_clean.csv` (Rincian Item per Nota)
+Berisi 5.175 baris rincian jenis barang/linen yang dicuci pada setiap nota.
+
+| Nama Kolom | Tipe Data | Deskripsi | Contoh Nilai / Rentang |
+| :--- | :--- | :--- | :--- |
+| `Nomor Nota` | `int64` | Nomor nota transaksi yang merujuk ke `transaksi_nota_clean.csv` (*Foreign Key*) | `1` – `1500` |
+| `Nama Barang` | `object` / `category` | Nama jenis linen atau barang yang dicuci (38 jenis unik) | `FACE TOWEL`, `HAND TOWEL`, `BED COVER D`, dll. |
+| `Jumlah Reguler` | `int64` | Jumlah barang yang dicuci dengan layanan reguler/normal | `1` – `37` pcs |
+| `Harga Normal` | `int64` | Tarif satuan cuci reguler per barang (Rupiah) | `1000` – `20000` |
+| `Jumlah Spotting` | `int64` | Jumlah barang yang memerlukan penanganan noda khusus (*spotting*) | `0` – `5` pcs |
+| `Harga Spotting` | `int64` | Tarif satuan layanan *spotting* per barang (2x harga normal, Rupiah) | `2000` – `40000` |
+| `Total Harga Barang` | `int64` | Subtotal biaya untuk jenis barang tersebut pada satu nota (Rupiah) | `1000` – `560000` |
+
+### 3. `main_data.csv` (Dataset Gabungan)
+Hasil *left join* antara `detail_barang_clean.csv` dan `transaksi_nota_clean.csv` berdasarkan `Nomor Nota` (5.175 baris). Memuat seluruh kolom dari kedua tabel tersebut, ditambah satu kolom turunan untuk keperluan EDA:
+
+| Nama Kolom | Tipe Data | Deskripsi | Rumus / Keterangan |
+| :--- | :--- | :--- | :--- |
+| `Pendapatan_Spotting` | `int64` | Total pendapatan khusus dari layanan *spotting* per baris item (Rupiah) | `Jumlah Spotting * Harga Spotting` |
+
+### 4. `daftar_harga_barang.csv` (Master Tarif Barang)
+Berisi 61 baris daftar tarif resmi layanan (40 item `VILLA` dan 21 item `SPA`).
+
+| Nama Kolom | Tipe Data | Deskripsi | Contoh Nilai / Rentang |
+| :--- | :--- | :--- | :--- |
+| `Kategori` | `object` | Kategori layanan berdasarkan segmen mitra | `VILLA`, `SPA` |
+| `Nama Barang` | `object` | Nama jenis barang/linen (61 item unik) | `APRON (SPA)`, `BANDAN`, `BANTAL`, dll. |
+| `Harga Normal` | `int64` | Tarif satuan cuci reguler per barang (Rupiah) | `1000` – `35000` |
+| `Harga Spotting` | `int64` | Tarif satuan layanan *spotting* per barang (2x harga normal, Rupiah) | `2000` – `70000` |
+
+### 5. `daftar_villa_spa.csv` (Master Data Pelanggan)
+Berisi 16 baris daftar mitra pelanggan (9 `SPA` dan 7 `VILLA`).
+
+| Nama Kolom | Tipe Data | Deskripsi | Contoh Nilai / Rentang |
+| :--- | :--- | :--- | :--- |
+| `Nama Villa / SPA` | `object` | Nama entitas mitra pelanggan (16 mitra unik) | `AQUA PERLA`, `Jimbaran Bay Spa`, `Kuta Royal Spa`, dll. |
+| `Kategori` | `object` | Pengelompokan segmen pelanggan mitra | `SPA`, `VILLA` |
+
 ## Izin Penggunaan & Keterbatasan Data
 
 1. **`transaksi_nota.csv` & `detail_barang.csv`**
