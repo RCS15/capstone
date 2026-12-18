@@ -3,6 +3,13 @@ import { createClient } from '@/lib/supabase/server';
 
 const PAGE_SIZE = 500;
 const DETAIL_BATCH_SIZE = 100;
+const PERIODS = {
+  week: { months: 0, label: '1 minggu terakhir' },
+  month: { months: 1, label: 'Bulan ini' },
+  '3months': { months: 3, label: '3 bulan terakhir' },
+  '6months': { months: 6, label: '6 bulan terakhir' },
+  year: { months: 12, label: '1 tahun terakhir' },
+};
 const CATEGORIES = [
   { kategori: 'villa', nama: 'Villa' },
   { kategori: 'spa', nama: 'Spa' },
@@ -18,7 +25,7 @@ function normalizeCustomer(value) {
   return Array.isArray(value) ? value[0] ?? null : value;
 }
 
-async function getTransactionsForMonth(supabase, mulai, sampai) {
+async function getTransactionsForPeriod(supabase, mulai, sampai) {
   const rows = [];
 
   for (let from = 0; ; from += PAGE_SIZE) {
@@ -74,7 +81,7 @@ async function getLatestTransactions(supabase) {
   return data ?? [];
 }
 
-async function getMonthlyDetails(supabase, nomorNota) {
+async function getPeriodDetails(supabase, nomorNota) {
   const rows = [];
 
   for (let index = 0; index < nomorNota.length; index += DETAIL_BATCH_SIZE) {
@@ -152,35 +159,68 @@ function getTopPartners(transactions) {
     .slice(0, 5);
 }
 
-function getDailyTrends(transactions, month) {
-  const [year, monthNumber] = month.split('-').map(Number);
-  const daysInMonth = new Date(Date.UTC(year, monthNumber, 0)).getUTCDate();
-  const days = Array.from({ length: daysInMonth }, (_, index) => {
-    const tanggal = `${month}-${String(index + 1).padStart(2, '0')}`;
-    return {
-      tanggal,
-      villaPendapatan: 0,
-      spaPendapatan: 0,
-      villaBarang: 0,
-      spaBarang: 0,
-    };
-  });
+function getPeriodRange(today, period) {
+  const [year, month, day] = today.split('-').map(Number);
+  const mulaiDate =
+    period === 'week'
+      ? new Date(Date.UTC(year, month - 1, day - 6))
+      : new Date(Date.UTC(year, month - PERIODS[period].months, 1));
+
+  return {
+    mulai: mulaiDate.toISOString().slice(0, 10),
+    sampai: today,
+  };
+}
+
+function getTrends(transactions, mulai, sampai, grouping) {
+  const buckets = [];
+  const current = new Date(`${mulai}T00:00:00Z`);
+  const end = new Date(`${sampai}T00:00:00Z`);
+
+  if (grouping === 'day') {
+    for (
+      const date = new Date(current);
+      date <= end;
+      date.setUTCDate(date.getUTCDate() + 1)
+    ) {
+      buckets.push(date.toISOString().slice(0, 10));
+    }
+  } else {
+    const date = new Date(Date.UTC(current.getUTCFullYear(), current.getUTCMonth(), 1));
+    while (date <= end) {
+      buckets.push(date.toISOString().slice(0, 7));
+      date.setUTCMonth(date.getUTCMonth() + 1);
+    }
+  }
+
+  const trends = buckets.map((tanggal) => ({
+    tanggal,
+    villaPendapatan: 0,
+    spaPendapatan: 0,
+    villaBarang: 0,
+    spaBarang: 0,
+  }));
+  const trendByDate = new Map(trends.map((trend) => [trend.tanggal, trend]));
 
   for (const transaction of transactions) {
     const kategori = normalizeCustomer(transaction.pelanggan)?.kategori;
     if (kategori !== 'villa' && kategori !== 'spa') continue;
 
-    const day = days[Number(transaction.tgl_terima.slice(-2)) - 1];
-    if (!day) continue;
+    const key =
+      grouping === 'day'
+        ? transaction.tgl_terima
+        : transaction.tgl_terima.slice(0, 7);
+    const trend = trendByDate.get(key);
+    if (!trend) continue;
 
-    day[`${kategori}Pendapatan`] += Number(transaction.total_keseluruhan) || 0;
-    day[`${kategori}Barang`] += Number(transaction.total_item) || 0;
+    trend[`${kategori}Pendapatan`] += Number(transaction.total_keseluruhan) || 0;
+    trend[`${kategori}Barang`] += Number(transaction.total_item) || 0;
   }
 
-  return days;
+  return trends;
 }
 
-export async function GET() {
+export async function GET(request) {
   try {
     const supabase = await createClient();
     const { data: authData, error: authError } = await supabase.auth.getClaims();
@@ -193,21 +233,23 @@ export async function GET() {
     }
 
     const today = getDateInBali();
-    const month = today.slice(0, 7);
-    const [year, monthNumber] = month.split('-').map(Number);
-    const lastDay = new Date(Date.UTC(year, monthNumber, 0))
-      .getUTCDate()
-      .toString()
-      .padStart(2, '0');
-    const mulai = `${month}-01`;
-    const sampai = `${month}-${lastDay}`;
+    const requestedPeriod = new URL(request.url).searchParams.get('periode') ?? 'month';
+    if (!Object.hasOwn(PERIODS, requestedPeriod)) {
+      return NextResponse.json(
+        { success: false, message: 'Periode dashboard tidak valid.' },
+        { status: 400 }
+      );
+    }
+
+    const { mulai, sampai } = getPeriodRange(today, requestedPeriod);
+    const grouping = ['week', 'month'].includes(requestedPeriod) ? 'day' : 'month';
 
     const [transactions, latestTransactions] = await Promise.all([
-      getTransactionsForMonth(supabase, mulai, sampai),
+      getTransactionsForPeriod(supabase, mulai, sampai),
       getLatestTransactions(supabase),
     ]);
 
-    const details = await getMonthlyDetails(
+    const details = await getPeriodDetails(
       supabase,
       transactions.map((transaction) => transaction.nomor_nota)
     );
@@ -231,23 +273,27 @@ export async function GET() {
     return NextResponse.json({
       success: true,
       data: {
-        month,
+        period: requestedPeriod,
+        periodLabel: PERIODS[requestedPeriod].label,
+        mulai,
+        sampai,
+        grouping,
         today,
         summary: {
           transaksiHariIni: transactions.filter(
             (transaction) => transaction.tgl_terima === today
           ).length,
-          transaksiBulanIni: transactions.length,
-          mitraBulanIni: new Set(
+          transaksiPeriode: transactions.length,
+          mitraPeriode: new Set(
             transactions.map((transaction) => transaction.id_pelanggan)
           ).size,
-          barangBulanIni: transactions.reduce(
+          barangPeriode: transactions.reduce(
             (total, transaction) => total + (Number(transaction.total_item) || 0),
             0
           ),
         },
         categories,
-        grafikHarian: getDailyTrends(transactions, month),
+        grafikHarian: getTrends(transactions, mulai, sampai, grouping),
         topMitra: getTopPartners(transactions),
         topBarang: getTopItems(details),
         transaksiTerbaru: latestTransactions.map((transaction) => ({

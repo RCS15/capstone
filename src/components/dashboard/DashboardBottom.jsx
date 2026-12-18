@@ -20,6 +20,13 @@ const FILTERS = [
   ["Villa", "villa"],
   ["Spa", "spa"],
 ];
+const PERIODS = [
+  ["1 minggu", "week"],
+  ["1 bulan", "month"],
+  ["3 bulan", "3months"],
+  ["6 bulan", "6months"],
+  ["1 tahun", "year"],
+];
 
 function formatNumber(value) {
   return (Number(value) || 0).toLocaleString("id-ID");
@@ -37,18 +44,16 @@ function formatDate(value) {
     : new Intl.DateTimeFormat("id-ID", { dateStyle: "medium" }).format(date);
 }
 
-function getMonthLabel(month) {
-  if (!month) return "";
-  const date = new Date(`${month}-01T12:00:00`);
-  return Number.isNaN(date.getTime())
-    ? month
-    : new Intl.DateTimeFormat("id-ID", {
-        month: "long",
-        year: "numeric",
-      }).format(date);
+function formatTrendLabel(value, grouping) {
+  if (grouping === "day") return String(Number(value.slice(-2)));
+  const date = new Date(`${value}-01T12:00:00Z`);
+  return new Intl.DateTimeFormat("id-ID", {
+    month: "short",
+    timeZone: "UTC",
+  }).format(date);
 }
 
-function SummaryCards({ summary }) {
+function SummaryCards({ summary, periodLabel }) {
   const cards = [
     {
       label: "Transaksi hari ini",
@@ -57,20 +62,20 @@ function SummaryCards({ summary }) {
       icon: ClipboardList,
     },
     {
-      label: "Transaksi bulan ini",
-      value: formatNumber(summary.transaksiBulanIni),
+      label: `Transaksi (${periodLabel})`,
+      value: formatNumber(summary.transaksiPeriode),
       unit: "nota",
       icon: CalendarDays,
     },
     {
-      label: "Mitra bertransaksi",
-      value: formatNumber(summary.mitraBulanIni),
+      label: `Mitra (${periodLabel})`,
+      value: formatNumber(summary.mitraPeriode),
       unit: "mitra",
       icon: UsersRound,
     },
     {
-      label: "Barang diterima bulan ini",
-      value: formatNumber(summary.barangBulanIni),
+      label: `Barang diterima (${periodLabel})`,
+      value: formatNumber(summary.barangPeriode),
       unit: "item",
       icon: Package,
     },
@@ -78,7 +83,7 @@ function SummaryCards({ summary }) {
 
   return (
     <section
-      aria-label="Ringkasan transaksi bulan ini"
+      aria-label={`Ringkasan transaksi ${periodLabel}`}
       className="grid grid-cols-2 gap-2.5 lg:grid-cols-4 lg:gap-3"
     >
       {cards.map((card) => (
@@ -98,7 +103,7 @@ function Categories({ categories }) {
       <div>
         <h2 className="text-base font-bold text-[#123d55]">Transaksi per kategori</h2>
         <p className="mt-1 text-xs text-navy-600">
-          Jumlah nota bulan ini menurut kategori pelanggan di database.
+          Jumlah nota pada periode terpilih menurut kategori pelanggan.
         </p>
       </div>
       <div className="mt-3 grid gap-3 sm:grid-cols-2">
@@ -146,7 +151,7 @@ function formatChartValue(value, metric) {
   return formatNumber(value);
 }
 
-function TrendChart({ title, metric, days, villaKey, spaKey }) {
+function TrendChart({ title, metric, days, grouping, villaKey, spaKey }) {
   const width = Math.max(560, days.length * 22 + 60);
   const height = 220;
   const left = 58;
@@ -172,7 +177,7 @@ function TrendChart({ title, metric, days, villaKey, spaKey }) {
       <div className="mt-3 overflow-x-auto">
         <svg
           role="img"
-          aria-label={`${title} harian Villa dan Spa`}
+          aria-label={`${title} ${grouping === "day" ? "harian" : "bulanan"} Villa dan Spa`}
           viewBox={`0 0 ${width} ${height}`}
           className="block h-auto w-full min-w-[560px]"
         >
@@ -204,7 +209,10 @@ function TrendChart({ title, metric, days, villaKey, spaKey }) {
             const center = left + groupWidth * (index + 0.5);
             const pairWidth = barWidth * 2 + gap;
             const showLabel =
-              index === 0 || (index + 1) % 5 === 0 || index === days.length - 1;
+              grouping === "month" ||
+              index === 0 ||
+              (index + 1) % 5 === 0 ||
+              index === days.length - 1;
 
             return (
               <g key={day.tanggal}>
@@ -239,7 +247,7 @@ function TrendChart({ title, metric, days, villaKey, spaKey }) {
                     fill="#64748b"
                     fontSize="9"
                   >
-                    {Number(day.tanggal.slice(-2))}
+                    {formatTrendLabel(day.tanggal, grouping)}
                   </text>
                 )}
               </g>
@@ -259,13 +267,14 @@ function TrendChart({ title, metric, days, villaKey, spaKey }) {
   );
 }
 
-function DailyTrends({ days }) {
+function DailyTrends({ days, grouping, periodLabel }) {
   return (
     <section aria-label="Grafik pendapatan dan barang diterima">
       <div className="mb-3">
-        <h2 className="text-base font-bold text-[#123d55]">Tren transaksi bulanan</h2>
+        <h2 className="text-base font-bold text-[#123d55]">Tren transaksi {periodLabel}</h2>
         <p className="mt-1 text-xs text-navy-600">
-          Perbandingan pendapatan dan barang diterima setiap hari untuk Villa dan Spa.
+          Perbandingan pendapatan dan barang diterima per{" "}
+          {grouping === "day" ? "hari" : "bulan"} untuk Villa dan Spa.
         </p>
       </div>
       <div className="grid gap-3 xl:grid-cols-2">
@@ -273,6 +282,7 @@ function DailyTrends({ days }) {
           title="Pendapatan"
           metric="pendapatan"
           days={days}
+          grouping={grouping}
           villaKey="villaPendapatan"
           spaKey="spaPendapatan"
         />
@@ -280,6 +290,7 @@ function DailyTrends({ days }) {
           title="Barang diterima"
           metric="barang"
           days={days}
+          grouping={grouping}
           villaKey="villaBarang"
           spaKey="spaBarang"
         />
@@ -288,14 +299,14 @@ function DailyTrends({ days }) {
   );
 }
 
-function TopLists({ topMitra, topBarang }) {
+function TopLists({ topMitra, topBarang, periodLabel }) {
   return (
     <div className="grid gap-4 xl:grid-cols-[1.1fr_0.9fr]">
       <section className={`${PANEL} p-4`} aria-label="Top lima mitra">
         <div>
           <h2 className="text-base font-bold text-[#123d55]">Top 5 mitra transaksi</h2>
           <p className="mt-1 text-xs text-navy-600">
-            Peringkat berdasarkan jumlah nota bulan ini.
+            Peringkat berdasarkan jumlah nota {periodLabel}.
           </p>
         </div>
         {topMitra.length ? (
@@ -326,7 +337,7 @@ function TopLists({ topMitra, topBarang }) {
           </ol>
         ) : (
           <p className="mt-3 rounded-lg bg-[#f2f4ff] p-3 text-xs text-navy-600">
-            Belum ada transaksi mitra bulan ini.
+            Belum ada transaksi mitra pada periode ini.
           </p>
         )}
       </section>
@@ -335,7 +346,7 @@ function TopLists({ topMitra, topBarang }) {
         <div>
           <h2 className="text-base font-bold text-[#123d55]">Barang paling banyak diterima</h2>
           <p className="mt-1 text-xs text-navy-600">
-            Diurutkan berdasarkan jumlah barang pada detail nota bulan ini.
+            Diurutkan berdasarkan jumlah barang pada detail nota {periodLabel}.
           </p>
         </div>
         {topBarang.length ? (
@@ -361,7 +372,7 @@ function TopLists({ topMitra, topBarang }) {
           </ol>
         ) : (
           <p className="mt-3 rounded-lg bg-[#f2f4ff] p-3 text-xs text-navy-600">
-            Belum ada detail barang pada transaksi bulan ini.
+            Belum ada detail barang pada transaksi periode ini.
           </p>
         )}
       </section>
@@ -461,6 +472,7 @@ function LatestTransactions({ transactions }) {
 }
 
 export default function DashboardBottom() {
+  const [period, setPeriod] = useState("month");
   const [requestNumber, setRequestNumber] = useState(0);
   const [state, setState] = useState({ status: "loading", data: null, error: "" });
 
@@ -468,7 +480,7 @@ export default function DashboardBottom() {
     const controller = new AbortController();
     let active = true;
 
-    apiRequest("/api/dashboard", { signal: controller.signal })
+    apiRequest(`/api/dashboard?periode=${period}`, { signal: controller.signal })
       .then((result) => {
         if (active) {
           setState({ status: "success", data: result.data, error: "" });
@@ -484,7 +496,7 @@ export default function DashboardBottom() {
       active = false;
       controller.abort();
     };
-  }, [requestNumber]);
+  }, [period, requestNumber]);
 
   if (state.status === "loading") {
     return (
@@ -515,20 +527,46 @@ export default function DashboardBottom() {
   }
 
   const { data } = state;
-  const monthLabel = getMonthLabel(data.month);
 
   return (
     <div className="min-h-full space-y-4 bg-[#f0f3ff] p-3 lg:p-5">
-      <header>
-        <h1 className="text-xl font-bold text-[#123d55] lg:text-2xl">Dashboard</h1>
-        <p className="mt-1 text-xs text-navy-600">
-          Ringkasan transaksi dan barang untuk {monthLabel}.
-        </p>
+      <header className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-bold text-[#123d55] lg:text-2xl">Dashboard</h1>
+          <p className="mt-1 text-xs text-navy-600">
+            Data {data.periodLabel.toLowerCase()} ({formatDate(data.mulai)} –{" "}
+            {formatDate(data.sampai)}).
+          </p>
+        </div>
+        <label className="flex items-center gap-2 text-sm font-medium text-[#123d55]">
+          Periode
+          <select
+            aria-label="Pilih periode dashboard"
+            value={period}
+            onChange={(event) => {
+              setState({ status: "loading", data: null, error: "" });
+              setPeriod(event.target.value);
+            }}
+            className="rounded-lg border border-[#d6deed] bg-white px-3 py-2 text-sm"
+          >
+            {PERIODS.map(([label, value]) => (
+              <option key={value} value={value}>{label}</option>
+            ))}
+          </select>
+        </label>
       </header>
-      <SummaryCards summary={data.summary} />
+      <SummaryCards summary={data.summary} periodLabel={data.periodLabel.toLowerCase()} />
       <Categories categories={data.categories} />
-      <DailyTrends days={data.grafikHarian} />
-      <TopLists topMitra={data.topMitra} topBarang={data.topBarang} />
+      <DailyTrends
+        days={data.grafikHarian}
+        grouping={data.grouping}
+        periodLabel={data.periodLabel.toLowerCase()}
+      />
+      <TopLists
+        topMitra={data.topMitra}
+        topBarang={data.topBarang}
+        periodLabel={data.periodLabel.toLowerCase()}
+      />
       <LatestTransactions transactions={data.transaksiTerbaru} />
     </div>
   );
