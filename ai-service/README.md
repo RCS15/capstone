@@ -1,3 +1,13 @@
+---
+title: Bali Puspa Laundry AI Service
+emoji: 🧺
+colorFrom: blue
+colorTo: indigo
+sdk: docker
+app_port: 7860
+pinned: false
+---
+
 # Bali Puspa Laundry — AI Service
 
 Microservice kecerdasan buatan berbasis **FastAPI** untuk mendigitalisasi nota transaksi tulisan tangan dan cetak di **Bali Puspa Laundry** menjadi data terstruktur siap simpan ke database, menghasilkan *insight* serta strategi bisnis 3 bulan ke depan berbasis data operasional, lengkap dengan pemetaan layanan resmi, perhitungan tarif otomatis, mekanisme *fallback* otomatis, dan *AI observability* berbasis **Langfuse (OpenTelemetry)**.
