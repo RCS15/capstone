@@ -1,6 +1,6 @@
 # Dataset & Dokumentasi Pengolahan Data — Bali Puspa Laundry
 
-Folder ini berisi seluruh dataset yang digunakan dalam proyek capstone **Bali Puspa Laundry** untuk keperluan pembersihan data (*data wrangling*), analisis eksploratif (EDA), validasi metrik *dashboard*, serta pengujian aplikasi web.
+Folder ini berisi seluruh dataset yang digunakan dalam proyek capstone **Bali Puspa Laundry** untuk keperluan pembersihan data (*data wrangling*), analisis eksploratif (EDA), validasi metrik *dashboard*, kamus data (*data dictionary*), serta pengujian aplikasi web.
 
 ## Daftar Dataset
 
