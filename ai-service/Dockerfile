@@ -1,35 +1,36 @@
 FROM python:3.11-slim
 
-# Hindari file .pyc dan pastikan log langsung tampil di tab Logs
 ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1
+    PYTHONUNBUFFERED=1 \
+    HOME=/home/user \
+    PATH=/home/user/.local/bin:$PATH
 
-# Dependency sistem untuk OpenCV / RapidOCR (ONNX Runtime)
+# Library sistem untuk OpenCV / RapidOCR (ONNX Runtime)
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libgl1 \
     libglib2.0-0 \
     libgomp1 \
     && rm -rf /var/lib/apt/lists/*
 
-# Jalankan sebagai user non-root UID 1000 (standar Hugging Face Spaces)
-RUN useradd -m -u 1000 user
+# User non-root + folder kerja dengan izin tulis yang benar
+RUN useradd -m -u 1000 user && \
+    mkdir -p /home/user/app && \
+    chown -R user:user /home/user/app
+
 USER user
-ENV HOME=/home/user \
-    PATH=/home/user/.local/bin:$PATH
+WORKDIR /home/user/app
 
-WORKDIR $HOME/app
-
-# Install dependency Python
+# Install dependency Python (di-cache agar build ulang lebih cepat)
 COPY --chown=user requirements.txt .
 RUN pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir -r requirements.txt
 
-# Salin hanya file yang dibutuhkan saat server berjalan
+# Salin file runtime yang dibutuhkan (tanpa .env, venv, notebooks)
 COPY --chown=user app ./app
 COPY --chown=user models ./models
 COPY --chown=user data ./data
 
-# Port standar Hugging Face Spaces
 EXPOSE 7860
 
-CMD ["python", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "7860"]
+# Otomatis memakai $PORT dari Railway/PaaS, atau fallback ke 7860 untuk VPS
+CMD ["sh", "-c", "exec python -m uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-7860}"]
