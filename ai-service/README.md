@@ -136,4 +136,231 @@ Kedua kandidat model dilatih menggunakan *feature extractor* yang sama (`Feature
 
 ### C. Alasan Pemilihan `Linear SVM`
 1. **Performa Tertinggi pada Data Uji**: `LinearSVC` mencapai **Accuracy 100.00%** dan **Weighted F1-Score 1.0000**, mengungguli `MultinomialNB` (`96.93%` / `0.9643`) pada teks pendek bernuansa singkatan dan *typo*.
-2. **Optimal untuk Fitur TF-IDF Berdimensi Tinggi**: Gabungan *word n-gram* dan *character n-gram* menghasilkan matriks fitur *sparse* berdimensi tinggi; *hyperplane* margin maksimum pada `LinearSVC` lebih presisi memisahkan kelas yang mirip (misalnya `PILLOW CASE KECIL` vs `PILLOW CASES 
+2. **Optimal untuk Fitur TF-IDF Berdimensi Tinggi**: Gabungan *word n-gram* dan *character n-gram* menghasilkan matriks fitur *sparse* berdimensi tinggi; *hyperplane* margin maksimum pada `LinearSVC` lebih presisi memisahkan kelas yang mirip (misalnya `PILLOW CASE KECIL` vs `PILLOW CASES / SARUNG BANTAL S`, atau `SHEET DOUBLE` vs `SHEET SINGLE`) dibanding asumsi independensi fitur pada Naive Bayes.
+3. **Seleksi Otomatis & Inferensi Cepat**: Script pelatihan otomatis memilih model dengan `Weighted F1-Score` terbaik (`model_svm if f1_svm >= f1_nb else model_nb`) dan menyimpannya ke `models/model_klasifikasi.pkl` untuk inferensi milidetik di FastAPI.
+
+### D. Keterbatasan Data & Evaluasi
+- Dataset pelatihan dan pengujian model klasifikasi bersumber dari data sintetis hasil augmentasi teks yang mengacu pada daftar tarif resmi UMKM (bukan ribuan foto nota tulisan tangan asli), karena durasi pengembangan capstone sekitar **2 minggu** belum memungkinkan digitalisasi penuh seluruh arsip nota fisik.
+- Oleh karena itu, skor **100.00%** pada data uji sintetis **belum dapat disimpulkan sebagai performa identik** pada foto nota nyata dengan variasi tulisan tangan, pencahayaan, atau singkatan baru.
+- Sebagai mitigasi risiko salah baca, hasil ekstraksi AI tetap melalui tahap verifikasi dan koreksi manual oleh staf sebelum disimpan ke database.
+
+---
+
+## 6. Dokumentasi REST API, Integrasi Frontend & Penanganan Error
+
+### Daftar Endpoint
+
+| Method | Path | Deskripsi |
+| :--- | :--- | :--- |
+| `GET` | `/` | Cek status kesehatan server, informasi arsitektur aktif, dan status observability Langfuse (`langfuse-enabled` / `langfuse-disabled`). |
+| `POST` | `/api/v1/scan-nota` | Memindai foto nota laundry (`multipart/form-data`), mengekstrak item & kuantitas, mengklasifikasikan layanan, dan menghitung total tarif. |
+| `POST` | `/api/v1/generate-insight` | Menghasilkan ringkasan performa, analisis tren, strategi 3 bulan ke depan, dan catatan risiko UMKM Bali Puspa Laundry dalam JSON terstruktur. |
+
+### Dokumentasi Interaktif & Akses API
+- **Production (Railway):**
+  - **Base URL / Health Check**: `https://capstone-production-1d058696.up.railway.app/`
+  - **Swagger UI**: `https://capstone-production-1d058696.up.railway.app/docs`
+  - **ReDoc**: `https://capstone-production-1d058696.up.railway.app/redoc`
+- **Pengembangan Lokal:**
+  - **Swagger UI**: `http://127.0.0.1:8000/docs`
+  - **ReDoc**: `http://127.0.0.1:8000/redoc`
+
+### Contoh Request `POST /api/v1/scan-nota`
+- **Content-Type**: `multipart/form-data`
+- **Field**: `file` (gambar dengan MIME type `image/*`, misalnya `.jpg`, `.jpeg`, `.png`)
+
+```bash
+curl -X POST "[https://capstone-production-1d058696.up.railway.app/api/v1/scan-nota](https://capstone-production-1d058696.up.railway.app/api/v1/scan-nota)" \
+  -H "accept: application/json" \
+  -F "file=@contoh_nota.jpg;type=image/jpeg"
+```
+
+### Struktur JSON Response `POST /api/v1/scan-nota` (`200 OK`)
+
+```json
+{
+  "status": "success",
+  "ocr_engine": "gemini-vision",
+  "data": {
+    "kategori": "villa",
+    "nama_pelanggan": "AQUA PERLA",
+    "tgl_terima": "2026-12-11",
+    "tgl_kirim": "2026-12-13",
+    "total_item": 9,
+    "total_keseluruhan": 97000,
+    "items": [
+      {
+        "teks_asli": "Bath Towel",
+        "nama_barang": "BATH TOWEL",
+        "jumlah_reguler": 5,
+        "harga_normal": 4000,
+        "jumlah_spotting": 1,
+        "harga_spotting": 8000,
+        "total_harga_barang": 28000
+      }
+    ]
+  }
+}
+```
+
+- Nilai `ocr_engine`: `"gemini-vision"` saat Gemini Vision berhasil, atau `"local-ocr-fallback"` saat beralih ke RapidOCR.
+- Nilai `data.kategori`: `"villa"`, `"lainnya"` (untuk segmen `SPA`), atau `"harian"` (jika nama pelanggan tidak terdeteksi).
+
+### Contoh Request `POST /api/v1/generate-insight`
+- **Content-Type**: `application/json`
+- **Field Opsional** (minimal salah satu dari `raw_data`, `transaction_summary`, atau `ds_notes` wajib diisi):
+  - `period` (`string`, opsional, default: `"3 bulan ke depan"`)
+  - `raw_data` (`string`, opsional)
+  - `transaction_summary` (`object` / `any`, opsional)
+  - `ds_notes` (`string`, opsional)
+
+```json
+{
+  "period": "3 bulan ke depan",
+  "transaction_summary": {
+    "total_nota": 1500,
+    "segmen_utama": {
+      "VILLA": 995,
+      "SPA": 505
+    },
+    "sla_rata_rata_hari": 2,
+    "kenaikan_omzet_nataru_persen": 10.68,
+    "layanan_spotting": {
+      "porsi_volume_persen": 6.71,
+      "kontribusi_omzet_persen": 12.64
+    },
+    "top_items": ["FACE TOWEL", "BATH TOWEL", "BAD PAD SINGLE"]
+  },
+  "raw_data": "Mitra utama berasal dari segmen Villa dan SPA di Bali dengan rata-rata penyelesaian 2 hari.",
+  "ds_notes": "Fokuskan retensi mitra B2B untuk mencegah churn pasca-Nataru serta dorong upselling layanan Spotting."
+}
+```
+
+### Struktur JSON Response `POST /api/v1/generate-insight` (`200 OK`)
+
+```json
+{
+  "status": "success",
+  "period": "3 bulan ke depan",
+  "ringkasan_performa": "Operasional Bali Puspa Laundry bertumpu pada mitra B2B segmen Villa dan SPA...",
+  "analisis_tren": [
+    "Segmentasi mitra B2B tervalidasi dengan Silhouette Score 0,6247...",
+    "Momentum musiman Nataru (Desember–Februari) menaikkan omzet rata-rata +10,68%..."
+  ],
+  "strategi_3_bulan": [
+    {
+      "fokus": "Win-Back & Retensi Mitra B2B Villa",
+      "rekomendasi": "Aktifkan kembali mitra Villa prioritas dengan jaminan SLA ketat 2 hari serta monitoring churn mingguan.",
+      "dampak_yang_diharapkan": "Menaikkan proyeksi omzet 3 bulan menuju skenario S2 Realistis."
+    },
+    {
+      "fokus": "Upselling Layanan Spotting",
+      "rekomendasi": "Terapkan inspeksi noda proaktif saat pick-up dan tawarkan paket bundling reguler + spotting.",
+      "dampak_yang_diharapkan": "Mempertahankan dan meningkatkan kontribusi Spotting di atas 12,64% total omzet."
+    }
+  ],
+  "catatan_risiko": "Risiko keterlambatan SLA 2 hari saat puncak Nataru yang dapat memicu churn mitra B2B."
+}
+```
+
+### Catatan Integrasi dengan Next.js & Supabase
+- Aplikasi Next.js memanggil AI Service melalui route proxy internal **`POST /api/ai/scan-nota`** (serta endpoint analisis bisnis).
+- Komponen **`src/components/transaksi/AddTransactionView.jsx`** menggunakan kamus alias **`OCR_CATALOG_ALIASES`** dan memprioritaskan *exact match* sebelum *partial match* aman (blokir pencocokan parsial `"sheet"` agar `"SHEET DOUBLE"` tidak tergabung ke `"SHEET"`, serta memetakan `"PILLOW CASE KECIL"` ke `"PILLOW CASES S"`).
+- Apabila terdapat item hasil OCR yang belum terdaftar di katalog aktif Supabase, UI menampilkan peringatan kuning di bawah ringkasan ekstraksi.
+- **Aturan Tarif Final**: Total transaksi akhir selalu dihitung dari **katalog barang aktif di Supabase** (`public.barang`), bukan nominal tulisan tangan di kertas nota.
+
+### Mekanisme Penanganan Error & Fallback
+
+| Kondisi | Kode HTTP | Respons / Perilaku Sistem |
+| :--- | :---: | :--- |
+| File yang diunggah bukan gambar (`content_type` bukan `image/*`) | `400` | `{"detail": "Format file tidak valid. Harap unggah foto nota (JPG/PNG)."}` |
+| Payload `/api/v1/generate-insight` kosong (`raw_data`, `transaction_summary`, dan `ds_notes` tidak diisi) | `400` | `{"detail": "Data analisis kosong. Harap kirimkan minimal salah satu dari raw_data, transaction_summary, atau ds_notes."}` |
+| Gemini Vision gagal / *timeout* / `429` / `503` pada `/api/v1/scan-nota` | `200` | Retry ringan maks `2×` (`time.sleep(2)`) untuk error sementara, mencoba kandidat model Flash lain, mencetak `[SCAN-NOTA GEMINI ERROR]` beserta error tiap model, mencatat `WARNING` di Langfuse, lalu beralih ke `RapidOCR` (`ocr_engine: "local-ocr-fallback"`). |
+| Gemini error sementara (`503`/`504`/timeout) pada `/api/v1/generate-insight` | `200` | Retry ringan maks `2×` (`time.sleep(2)`), mencatat `WARNING` di Langfuse, lalu mengembalikan fallback baseline Data Science (`1b-ds-baseline-fallback`) berbasis `business_insights_3m.json`. |
+| Error non-sementara API Gemini pada `/api/v1/generate-insight` | `503` | Mencatat status `ERROR` pada trace `generate-insight-pipeline` di Langfuse dan mengembalikan HTTP `503` dengan detail error. |
+| `tgl_kirim` lebih awal dari `tgl_terima` | `200` | `tgl_kirim` otomatis dinormalisasi menjadi `null`. |
+| Item kosong atau total kuantitas (`qty_reguler + qty_spotting`) <= 0 | `200` | Item dilewati agar tidak mengotori hasil transaksi. |
+| Gambar rusak / gagal diproses seluruh pipeline | `400` | Mencatat status `ERROR` di Langfuse dan mengembalikan `{"detail": "Gagal memproses gambar nota: <pesan_error>"}`. |
+| Kredensial Langfuse kosong atau jaringan tracing bermasalah | `200` | `langfuse_client` menjadi `None` (`langfuse-disabled`) tanpa mengganggu respons endpoint utama. |
+
+---
+
+## 7. Instalasi & Menjalankan Layanan (Lokal)
+
+Pastikan Python sudah terpasang, lalu jalankan perintah berikut dari folder `ai-service/`:
+
+### 1. Buat dan Aktifkan Virtual Environment
+**Windows (PowerShell):**
+```powershell
+cd ai-service
+python -m venv venv
+.\venv\Scripts\Activate.ps1
+```
+
+**macOS / Linux:**
+```bash
+cd ai-service
+python3 -m venv venv
+source venv/bin/activate
+```
+
+### 2. Instalasi Dependensi
+```bash
+pip install -r requirements.txt
+```
+
+### 3. Konfigurasi Variabel Environment (`.env`)
+Salin `.env.example` menjadi `.env`, lalu isi kredensial Anda:
+
+```bash
+cp .env.example .env
+```
+
+```env
+GEMINI_API_KEY=isi_dengan_gemini_api_key_anda
+
+# Opsional: aktifkan jika ingin mengirim trace ke Langfuse Cloud
+LANGFUSE_SECRET_KEY=isi_dengan_langfuse_secret_key_anda
+LANGFUSE_PUBLIC_KEY=isi_dengan_langfuse_public_key_anda
+LANGFUSE_HOST=[https://us.cloud.langfuse.com](https://us.cloud.langfuse.com)
+```
+
+> Catatan: Gunakan `https://us.cloud.langfuse.com` untuk project region US atau `https://cloud.langfuse.com` untuk region EU. Jangan pernah menaruh API key asli ke repositori Git.
+
+### 4. (Opsional) Melatih Ulang Model & Ekstrak Kamus Tarif
+Jika dataset CSV di `data/` diperbarui, jalankan dari folder `ai-service/`:
+```bash
+python notebooks/ekstrak_kamus.py
+python notebooks/train_model.py
+```
+
+### 5. Menjalankan Server FastAPI (Uvicorn)
+```bash
+uvicorn app.main:app --reload
+```
+
+Server berjalan di `http://127.0.0.1:8000` (`GET /` untuk *health check* dan `/docs` untuk Swagger UI).
+
+---
+
+## 8. Deployment & Troubleshooting
+
+### Split Deployment (Next.js di Vercel + `ai-service` di Railway)
+Karena **Vercel** ditujukan untuk aplikasi Next.js/Node.js sedangkan `ai-service` membutuhkan runtime **Python** beserta *dependency* ML/OCR (`rapidocr-onnxruntime`, `scikit-learn`, `numpy`, `pillow`), keduanya di-deploy terpisah dari repositori yang sama:
+
+1. **Frontend/Backend Next.js**: Tetap di-deploy ke **Vercel**.
+2. **`ai-service` (FastAPI)**: Di-deploy menggunakan **Docker (`ai-service/Dockerfile`)** di **Railway** pada URL publik:
+   - **Base URL**: `https://capstone-production-1d058696.up.railway.app`
+   - **Swagger UI**: `https://capstone-production-1d058696.up.railway.app/docs`
+   - **Konfigurasi Railway**:
+     - **Branch**: `frontend-backend`
+     - **Root Directory**: `ai-service`
+     - **Builder**: `Dockerfile` (otomatis membaca variabel `PORT` dari Railway)
+     - **Environment Variables wajib**: `GEMINI_API_KEY` (server akan gagal *startup* jika variabel ini kosong). Opsional: `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `LANGFUSE_HOST`. Biarkan `PORT` kosong agar diisi otomatis oleh Railway.
+     - **File wajib di repo**: `Dockerfile`, `requirements.txt`, `models/model_klasifikasi.pkl`, `models/master_tarif.json`, dan `data/business_insights_3m.json`.
+3. **Menghubungkan Keduanya**: Masukkan URL publik Railway (`https://capstone-production-1d058696.up.railway.app`, **tanpa garis miring di akhir**) ke *Environment Variables* Vercel yang mengarah ke backend AI, lalu lakukan *redeploy* Vercel. `CORSMiddleware` di `app/main.py` sudah mengizinkan akses lintas origin.
+
+### Catatan Troubleshooting & Pengembangan Lanjutan
+- **Hasil scan selalu `local-ocr-fallback`**: Cek baris `[SCAN-NOTA GEMINI ERROR]` di **Deploy Logs** Railway (atau terminal lokal) untuk melihat error spesifik dari setiap model (biasanya kuota *free tier* `429`, `API_KEY_INVALID`, atau model kadaluarsa `404`).
+- **Tampilan Swagger/status awal**: Pastikan deployment aktif di Railway menunjukkan status `Active` dan log `Uvicorn running on http://0.0.0.0:...`.
+- **Catatan *deprecation* SDK**: Package `google-generativeai` sudah menampilkan peringatan penghentian dukungan; migrasi ke SDK terbaru `google-genai` direkomendasikan pada iterasi pengembangan berikutnya.
