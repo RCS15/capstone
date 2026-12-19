@@ -16,6 +16,34 @@ export async function createTransaksiRepository(supabase, payload) {
   return data;
 }
 
+export async function updateTransaksiRepository(supabase, nomorNota, payload) {
+  const { data, error } = await supabase.rpc('update_transaksi', {
+    p_nomor_nota: nomorNota,
+    p_id_pelanggan: payload.id_pelanggan,
+    p_tgl_terima: payload.tgl_terima,
+    p_tgl_kirim: payload.tgl_kirim,
+    p_detail: payload.detail,
+  });
+
+  if (error) {
+    throw error;
+  }
+
+  return data;
+}
+
+export async function deleteTransaksiRepository(supabase, nomorNota) {
+  const { data, error } = await supabase.rpc('delete_transaksi', {
+    p_nomor_nota: nomorNota,
+  });
+
+  if (error) {
+    throw error;
+  }
+
+  return data;
+}
+
 
 export async function findAllTransaksi(supabase, filters) {
   const {

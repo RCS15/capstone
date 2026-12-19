@@ -114,7 +114,7 @@ export function validateCreateTransaksi(body) {
     };
   });
 
-  const barangIds = detail.map(item => item.id_barang);
+  const barangIds = detail.map(item => item.id_barang.toLowerCase());
 
   if (new Set(barangIds).size !== barangIds.length) {
     throw new TransaksiValidationError(

@@ -1,5 +1,7 @@
 import {
   createTransaksiRepository,
+  updateTransaksiRepository,
+  deleteTransaksiRepository,
 } from '@/repositories/transaksi-repository';
 import {
   validateCreateTransaksi,
@@ -19,6 +21,20 @@ export async function createTransaksi(supabase, body) {
     supabase,
     payload
   );
+}
+
+export async function updateTransaksi(supabase, nomorNota, body) {
+  const payload = validateCreateTransaksi(body);
+
+  return await updateTransaksiRepository(
+    supabase,
+    nomorNota,
+    payload
+  );
+}
+
+export async function deleteTransaksi(supabase, nomorNota) {
+  return await deleteTransaksiRepository(supabase, nomorNota);
 }
 
 export async function getAllTransaksi(supabase, searchParams){

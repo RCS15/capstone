@@ -24,3 +24,44 @@ body {
   color: var(--color-navy-900);
   font-family: var(--font-sans);
 }
+
+@page nota-transaksi {
+  size: A4 portrait;
+  margin: 12mm;
+}
+
+.transaction-note {
+  page: nota-transaksi;
+}
+
+@media print {
+  .transaction-note {
+    display: block !important;
+    min-height: 0 !important;
+    color: #111827 !important;
+    background: #fff !important;
+    font-size: 9pt;
+  }
+
+  .transaction-note > * {
+    border-color: #cbd5e1 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+  }
+
+  .transaction-note .overflow-x-auto {
+    overflow: visible !important;
+  }
+
+  .transaction-note table {
+    width: 100% !important;
+    min-width: 0 !important;
+    table-layout: fixed;
+  }
+
+  .transaction-note th,
+  .transaction-note td {
+    overflow-wrap: anywhere;
+    border-color: #cbd5e1 !important;
+  }
+}
