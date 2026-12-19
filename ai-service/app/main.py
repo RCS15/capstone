@@ -78,6 +78,11 @@ def _normalisasi_nama_barang(teks: str) -> str:
     return hasil
 
 
+def _tanpa_label_segmen(teks_norm: str) -> str:
+    """Hapus akhiran (SPA) atau (VILLA) untuk pencocokan teks nota asli."""
+    return re.sub(r"\s*\((?:SPA|VILLA)\)\s*$", "", teks_norm).strip()
+
+
 _KATA_UMUM_PELANGGAN = {
     "spa", "villa", "laundry", "hotel", "bali", "puspa", "bali puspa", "bali puspa laundry"
 }
@@ -151,33 +156,65 @@ _POLA_KHAS_SPA = (
     r"\bOSHIBORI\b",
     r"\bSAPU\s+TANGAN\b",
     r"\bDRAPING\b",
-    r"\bAPRON\b",
     r"\bBANDAN\b",
-    r"\bLOBBY\s+DUSTER\b",
     r"\bMITT\b",
     r"\bSARUNG\s+SOFA\b",
-    r"\bPILLOW\s+CASES\b",
+    r"\bPILLOW\s+CASES\s*/\s*SARUNG\s+BANTAL\b",
     r"\bSARUNG\s+BANTAL\s+[SB]\b",
     r"\bLAP\s+S\b",
-    r"\bSARUNG\b(?!\s+BANTAL\b)",
+    r"\(SPA\)\s*$",
 )
 
 _POLA_KHAS_VILLA = (
-    r"\bBAD\s+PAD\b",
-    r"\bBED\s+PAD\b",
-    r"\bBED\s+RUNNER\b",
+    r"\bBAD\s+PAD\s+(?:KING|SINGLE|B|S)\b",
+    r"\bBED\s+PAD\s+(?:KING|SINGLE|B|S)\b",
+    r"\bBED\s+RUNN?ER\b",
+    r"\bBED\s+COVER\b",
     r"\bBLANKET\b",
     r"\bDUVE[T]?\b",
     r"\bINNER\s+(?:KING|SINGLE)\b",
     r"\bINNER\b",
+    r"\bCOSSION\s+PILLOW\b",
+    r"\bCOVER\s+SOFA\b",
+    r"\bKELAMBU\b",
+    r"\bKORDEN\b",
+    r"\bPANT\b",
+    r"\bT-SHIRT\b",
+    r"\bPILLOW\s+[BS]\b",
     r"\bPILLOW\s+PROTECTOR\b",
-    r"\bPILLOW\s+CASE\s+KECIL\b",
+    r"\bPILLOW\s+CASE\s+(?:KECIL|S)\b",
+    r"\bPILLOW\s+CASES\s+B\b",
     r"\bPOOL\s+TOWEL\b",
     r"\bSHEET\s+(?:DOUBLE|SINGLE)\b",
-    r"\bSHEET\b",
     r"\bBATHROBE\b",
     r"\bBATH\s+MAT\b",
 )
+
+
+_ALIAS_LABEL_LAMA = {
+    "SPA": {
+        "APRON": "APRON (SPA)",
+        "FACE TOWEL": "FACE TOWEL (SPA)",
+        "LOBBY DUSTER": "LOBBY DUSTER (SPA)",
+        "SARUNG": "SARUNG (SPA)",
+        "SHEET": "SHEET (SPA)",
+        "SARUNG SOFA LL": "SARUNG SOFA L",
+    },
+    "VILLA": {
+        "BAD PAD KING": "BED PAD B",
+        "BAD PAD SINGLE": "BED PAD S",
+        "BATH MAT": "BATH MAT S",
+        "BATHROBE/KIMONO": "KIMONO",
+        "BATHROBE / KIMONO": "KIMONO",
+        "BED RUNNER": "BED RUNER",
+        "BLANKET DOUBLE": "BLANKET B",
+        "BLANKET SINGLE": "BLANKET S",
+        "DUVE DOUBLE": "DUVE COVER D",
+        "DUVE SINGLE": "DUVE COVER S",
+        "PILLOW CASE KECIL": "PILLOW CASE S",
+        "SHEET DOUBLE": "SHEET",
+    },
+}
 
 
 def _deteksi_segmen_item_tunggal(teks_asli: str) -> str | None:
@@ -252,15 +289,18 @@ def konversi_kategori_db(segmen_tarif: str) -> str:
 
 
 def _bangun_indeks_tarif(daftar_tarif_segmen: dict) -> tuple[dict[str, str], dict[str, str]]:
-    """Buat indeks exact normalized dan indeks bagian '/' yang unik dalam satu segmen."""
+    """Buat indeks exact normalized (termasuk tanpa tag (SPA)) dan indeks bagian '/' unik."""
     indeks_exact: dict[str, str] = {}
     kandidat_bagian: dict[str, list[str]] = {}
 
     for nama_resmi in daftar_tarif_segmen.keys():
         norm_full = _normalisasi_nama_barang(nama_resmi)
+        norm_tanpa_tag = _tanpa_label_segmen(norm_full)
         indeks_exact[norm_full] = nama_resmi
-        if " / " in norm_full:
-            for bagian in norm_full.split(" / "):
+        if norm_tanpa_tag and norm_tanpa_tag != norm_full:
+            indeks_exact.setdefault(norm_tanpa_tag, nama_resmi)
+        if " / " in norm_tanpa_tag:
+            for bagian in norm_tanpa_tag.split(" / "):
                 bagian = bagian.strip()
                 if bagian:
                     kandidat_bagian.setdefault(bagian, []).append(nama_resmi)
@@ -280,20 +320,30 @@ def _klasifikasi_dalam_segmen(
     indeks_exact: dict[str, str],
     indeks_bagian_unik: dict[str, str],
 ) -> tuple[str, bool]:
-    """Petakan teks item OCR ke layanan resmi di dalam satu segmen tertentu."""
+    """Petakan teks item OCR ke layanan resmi (61 item) dengan dukungan alias label lama .pkl."""
+    alias_seg = _ALIAS_LABEL_LAMA.get(segmen, {})
     teks_norm = _normalisasi_nama_barang(teks_asli)
 
     if teks_norm in indeks_exact:
         return indeks_exact[teks_norm], True
     if teks_norm in indeks_bagian_unik:
         return indeks_bagian_unik[teks_norm], True
+    if teks_norm in alias_seg and alias_seg[teks_norm] in daftar_tarif_segmen:
+        return alias_seg[teks_norm], True
+
+    # Fuzzy ketat langsung pada teks OCR sebelum jatuh ke prediksi .pkl 40 label lama
+    mirip_ketat = difflib.get_close_matches(teks_norm, indeks_exact.keys(), n=1, cutoff=0.80)
+    if mirip_ketat:
+        return indeks_exact[mirip_ketat[0]], True
 
     fitur_input = f"{segmen} | {teks_asli}".upper()
     prediksi = str(model_klasifikasi.predict([fitur_input])[0])
+    pred_norm = _normalisasi_nama_barang(prediksi)
+
+    if pred_norm in alias_seg and alias_seg[pred_norm] in daftar_tarif_segmen:
+        return alias_seg[pred_norm], True
     if prediksi in daftar_tarif_segmen:
         return prediksi, True
-
-    pred_norm = _normalisasi_nama_barang(prediksi)
     if pred_norm in indeks_exact:
         return indeks_exact[pred_norm], True
     if pred_norm in indeks_bagian_unik:
@@ -315,12 +365,12 @@ def klasifikasi_item_dengan_tarif(
     segmen_tarif: str,
     indeks_per_segmen: dict[str, tuple[dict[str, str], dict[str, str]]],
 ) -> tuple[str, dict, str]:
-    """Petakan item ke layanan resmi segmen aktif; cek segmen lain jika item jelas lintas segmen (mis. Sheet/Bed Pad di nota SPA)."""
+    """Petakan item ke layanan resmi segmen aktif; cek segmen lain jika item jelas lintas segmen."""
     daftar_aktif = master_tarif["tarif"].get(segmen_tarif, {})
     idx_exact_aktif, idx_bagian_aktif = indeks_per_segmen[segmen_tarif]
     teks_norm = _normalisasi_nama_barang(teks_asli)
 
-    # 1. Exact/unik di segmen aktif (mencegah 'Sarung' jatuh ke 'PILLOW CASE KECIL')
+    # 1. Exact/unik di segmen aktif (mencegah 'Sarung' jatuh ke 'PILLOW CASE S')
     if teks_norm in idx_exact_aktif:
         nama_resmi = idx_exact_aktif[teks_norm]
         return nama_resmi, daftar_aktif[nama_resmi], segmen_tarif
@@ -328,7 +378,7 @@ def klasifikasi_item_dengan_tarif(
         nama_resmi = idx_bagian_aktif[teks_norm]
         return nama_resmi, daftar_aktif[nama_resmi], segmen_tarif
 
-    # 2. Item tulisan tangan lintas segmen (contoh: Sheet / Bed Pad pada nota SPA)
+    # 2. Item tulisan tangan lintas segmen (jika tidak ada di segmen aktif)
     segmen_item = _deteksi_segmen_item_tunggal(teks_asli)
     if segmen_item and segmen_item != segmen_tarif and segmen_item in master_tarif["tarif"]:
         daftar_lain = master_tarif["tarif"][segmen_item]
@@ -641,8 +691,8 @@ async def scan_nota(file: UploadFile = File(...)):
         Untuk kategori_pelanggan, periksa secara berurutan:
         1. Judul segmen yang tercetak di header tabel di atas kolom nama barang (misalnya tulisan "SPA" atau "VILLA" di bawah baris TGL. KIRIM).
         2. Nama tempat atau jenis item tercetak di nota:
-           - SPA: Handuk Tangan, Handuk Mandi, Mitt, Sarung, Yukata/Kimono, Creadle, Batmatt/Keset S, Apron, Draping, Bandan, Oshigin/Oshigiri/Sapu Tangan, Sarung Sofa, atau Lobby Duster.
-           - VILLA: Bad Pad, Bed Runner, Blanket, Duve, Inner, Pillow Protector, Pillow Case Kecil, Pool Towel, Sheet Double/Single, Bath Mat, atau Bathrobe.
+           - SPA: Handuk Tangan, Handuk Mandi, Mitt, Yukata/Kimono, Creadle, Batmatt/Keset S, Draping, Bandan, Oshigin/Oshigiri/Sapu Tangan, Sarung Sofa.
+           - VILLA: Bed Runner, Bed Cover, Blanket, Duve, Inner, Pillow Protector, Pillow Case Kecil/S, Pool Towel, Bath Mat, Cover Sofa, Kelambu, Korden.
         3. Jika tetap tidak yakin, isi null (jangan memaksa default ke VILLA).
 
         Gunakan struktur JSON berikut:
