@@ -70,42 +70,285 @@ def preprocess_image(image_bytes: bytes) -> dict:
     }
 
 
-def deteksi_pelanggan(nama_ocr: str | None, kategori_ocr: str | None) -> tuple[str | None, str]:
-    """Cocokkan nama pelanggan hasil OCR dengan daftar 16 Villa/SPA resmi."""
+def _normalisasi_nama_barang(teks: str) -> str:
+    """Normalisasi huruf kapital, spasi, dan tanda garis miring untuk pencocokan nama layanan."""
+    hasil = str(teks or "").upper().strip()
+    hasil = re.sub(r"\s*/\s*", " / ", hasil)
+    hasil = re.sub(r"\s+", " ", hasil)
+    return hasil
+
+
+_KATA_UMUM_PELANGGAN = {
+    "spa", "villa", "laundry", "hotel", "bali", "puspa", "bali puspa", "bali puspa laundry"
+}
+
+
+def deteksi_pelanggan(
+    nama_ocr: str | None, kategori_ocr: str | None
+) -> tuple[str | None, str, str]:
+    """Cocokkan nama pelanggan hasil OCR dengan daftar resmi; kembalikan (nama, segmen, keyakinan)."""
     kamus_pelanggan = master_tarif["pelanggan"]
     lookup = {nama.lower(): (nama, kat) for nama, kat in kamus_pelanggan.items()}
+    kat_hint = (
+        kategori_ocr.upper()
+        if kategori_ocr and kategori_ocr.upper() in ("VILLA", "SPA")
+        else None
+    )
 
     if nama_ocr:
         nama_bersih = nama_ocr.strip()
-        nama_lower = nama_bersih.lower()
+        nama_lower = re.sub(r"\s+", " ", nama_bersih.lower())
 
+        # Abaikan jika OCR tidak sengaja membaca header nama usaha laundry
+        if nama_lower in ("bali puspa", "bali puspa laundry", "laundry"):
+            return None, (kat_hint or "VILLA"), ("hint" if kat_hint else "unknown")
+
+        # 1. Exact match
         if nama_lower in lookup:
-            return lookup[nama_lower]
+            nama_resmi, kat_resmi = lookup[nama_lower]
+            return nama_resmi, kat_resmi, "exact"
+
+        # 2. Substring match ketat (hindari kata umum seperti "villa"/"spa" cocok ke pelanggan acak)
         for key_lower, (nama_resmi, kat_resmi) in lookup.items():
-            if key_lower in nama_lower or nama_lower in key_lower:
-                return nama_resmi, kat_resmi
+            if re.search(rf"(?<!\w){re.escape(key_lower)}(?!\w)", nama_lower):
+                return nama_resmi, kat_resmi, "match"
+            if (
+                len(nama_lower) >= 5
+                and nama_lower not in _KATA_UMUM_PELANGGAN
+                and nama_lower in key_lower
+            ):
+                return nama_resmi, kat_resmi, "match"
 
-        mirip = difflib.get_close_matches(nama_lower, lookup.keys(), n=1, cutoff=0.7)
-        if mirip:
-            return lookup[mirip[0]]
+        # 3. Fuzzy match hanya untuk nama spesifik (bukan kata umum)
+        if nama_lower not in _KATA_UMUM_PELANGGAN:
+            mirip = difflib.get_close_matches(nama_lower, lookup.keys(), n=1, cutoff=0.75)
+            if mirip:
+                nama_resmi, kat_resmi = lookup[mirip[0]]
+                return nama_resmi, kat_resmi, "fuzzy"
 
-        if kategori_ocr and kategori_ocr.upper() in ("VILLA", "SPA"):
-            return nama_bersih, kategori_ocr.upper()
-        if "spa" in nama_lower:
-            return nama_bersih, "SPA"
-        return nama_bersih, "VILLA"
+        # 4. Petunjuk awal dari nama/kategori (masih dapat dikoreksi berdasarkan daftar item nota)
+        if re.search(r"\b(spa|reflexology|wellness)\b", nama_lower):
+            return nama_bersih, "SPA", "hint"
+        if re.search(r"\bvilla\b", nama_lower):
+            return nama_bersih, "VILLA", "hint"
+        if kat_hint:
+            return nama_bersih, kat_hint, "hint"
+        return nama_bersih, "VILLA", "unknown"
 
-    kat_default = kategori_ocr.upper() if kategori_ocr and kategori_ocr.upper() in ("VILLA", "SPA") else "VILLA"
-    return None, kat_default
+    return None, (kat_hint or "VILLA"), ("hint" if kat_hint else "unknown")
 
 
-def konversi_kategori_db(nama_pelanggan: str | None, segmen_tarif: str) -> str:
-    """Sesuaikan kategori output dengan constraint tabel public.pelanggan ('harian', 'villa', 'hotel', 'lainnya')."""
-    if not nama_pelanggan:
-        return "harian"
+_POLA_KHAS_SPA = (
+    r"\bHANDUK\s+TANGAN\b",
+    r"\bHANDUK\s+MANDI\b",
+    r"\bYUKATA\b",
+    r"\bCREADLE\b",
+    r"\bCRADLE\b",
+    r"\bBATMATT\b",
+    r"\bKESET\s+S\b",
+    r"\bOSHIGIN\b",
+    r"\bOSHIGIRI\b",
+    r"\bOSHIBORI\b",
+    r"\bSAPU\s+TANGAN\b",
+    r"\bDRAPING\b",
+    r"\bAPRON\b",
+    r"\bBANDAN\b",
+    r"\bLOBBY\s+DUSTER\b",
+    r"\bMITT\b",
+    r"\bSARUNG\s+SOFA\b",
+    r"\bPILLOW\s+CASES\b",
+    r"\bSARUNG\s+BANTAL\s+[SB]\b",
+    r"\bLAP\s+S\b",
+    r"\bSARUNG\b(?!\s+BANTAL\b)",
+)
+
+_POLA_KHAS_VILLA = (
+    r"\bBAD\s+PAD\b",
+    r"\bBED\s+PAD\b",
+    r"\bBED\s+RUNNER\b",
+    r"\bBLANKET\b",
+    r"\bDUVE[T]?\b",
+    r"\bINNER\s+(?:KING|SINGLE)\b",
+    r"\bINNER\b",
+    r"\bPILLOW\s+PROTECTOR\b",
+    r"\bPILLOW\s+CASE\s+KECIL\b",
+    r"\bPOOL\s+TOWEL\b",
+    r"\bSHEET\s+(?:DOUBLE|SINGLE)\b",
+    r"\bSHEET\b",
+    r"\bBATHROBE\b",
+    r"\bBATH\s+MAT\b",
+)
+
+
+def _deteksi_segmen_item_tunggal(teks_asli: str) -> str | None:
+    """Deteksi segmen jika satu item sangat khas milik SPA atau VILLA saja."""
+    teks_norm = _normalisasi_nama_barang(teks_asli)
+    if not teks_norm:
+        return None
+
+    cocok_spa = any(re.search(pola, teks_norm) for pola in _POLA_KHAS_SPA)
+    if (
+        not cocok_spa
+        and re.search(r"\bBANTAL\b", teks_norm)
+        and "SARUNG" not in teks_norm
+        and "PROTECTOR" not in teks_norm
+    ):
+        cocok_spa = True
+
+    cocok_villa = any(re.search(pola, teks_norm) for pola in _POLA_KHAS_VILLA)
+
+    if cocok_spa and not cocok_villa:
+        return "SPA"
+    if cocok_villa and not cocok_spa:
+        return "VILLA"
+    return None
+
+
+def _skor_segmen_dari_items(items_ocr: list[dict]) -> tuple[int, int]:
+    """Hitung jumlah item yang mengandung pola khas SPA vs VILLA."""
+    skor_spa = 0
+    skor_villa = 0
+
+    for item in items_ocr or []:
+        segmen_item = _deteksi_segmen_item_tunggal(item.get("teks_asli"))
+        if segmen_item == "SPA":
+            skor_spa += 1
+        elif segmen_item == "VILLA":
+            skor_villa += 1
+
+    return skor_spa, skor_villa
+
+
+def tentukan_segmen_final(
+    segmen_pelanggan: str,
+    tingkat_keyakinan: str,
+    items_ocr: list[dict],
+) -> tuple[str, bool, int, int]:
+    """Tentukan segmen tarif final dengan memvalidasi hasil deteksi pelanggan terhadap item nota."""
+    skor_spa, skor_villa = _skor_segmen_dari_items(items_ocr)
+
+    # Jika pelanggan cocok exact di kamus resmi, hanya override bila isi item sangat bertentangan
+    if tingkat_keyakinan == "exact":
+        if segmen_pelanggan == "VILLA" and skor_spa >= 2 and skor_villa == 0:
+            return "SPA", True, skor_spa, skor_villa
+        if segmen_pelanggan == "SPA" and skor_villa >= 2 and skor_spa == 0:
+            return "VILLA", True, skor_spa, skor_villa
+        return segmen_pelanggan, False, skor_spa, skor_villa
+
+    # Untuk pelanggan di luar kamus / tidak terbaca / fuzzy / hint, utamakan bukti item di nota
+    if skor_spa > skor_villa:
+        return "SPA", True, skor_spa, skor_villa
+    if skor_villa > skor_spa:
+        return "VILLA", True, skor_spa, skor_villa
+
+    return segmen_pelanggan, False, skor_spa, skor_villa
+
+
+def konversi_kategori_db(segmen_tarif: str) -> str:
+    """Sesuaikan kategori output dengan constraint tabel public.pelanggan ('villa', 'spa')."""
     if segmen_tarif == "SPA":
-        return "lainnya"
+        return "spa"
     return "villa"
+
+
+def _bangun_indeks_tarif(daftar_tarif_segmen: dict) -> tuple[dict[str, str], dict[str, str]]:
+    """Buat indeks exact normalized dan indeks bagian '/' yang unik dalam satu segmen."""
+    indeks_exact: dict[str, str] = {}
+    kandidat_bagian: dict[str, list[str]] = {}
+
+    for nama_resmi in daftar_tarif_segmen.keys():
+        norm_full = _normalisasi_nama_barang(nama_resmi)
+        indeks_exact[norm_full] = nama_resmi
+        if " / " in norm_full:
+            for bagian in norm_full.split(" / "):
+                bagian = bagian.strip()
+                if bagian:
+                    kandidat_bagian.setdefault(bagian, []).append(nama_resmi)
+
+    indeks_bagian_unik = {
+        bagian: daftar[0]
+        for bagian, daftar in kandidat_bagian.items()
+        if len(daftar) == 1
+    }
+    return indeks_exact, indeks_bagian_unik
+
+
+def _klasifikasi_dalam_segmen(
+    teks_asli: str,
+    segmen: str,
+    daftar_tarif_segmen: dict,
+    indeks_exact: dict[str, str],
+    indeks_bagian_unik: dict[str, str],
+) -> tuple[str, bool]:
+    """Petakan teks item OCR ke layanan resmi di dalam satu segmen tertentu."""
+    teks_norm = _normalisasi_nama_barang(teks_asli)
+
+    if teks_norm in indeks_exact:
+        return indeks_exact[teks_norm], True
+    if teks_norm in indeks_bagian_unik:
+        return indeks_bagian_unik[teks_norm], True
+
+    fitur_input = f"{segmen} | {teks_asli}".upper()
+    prediksi = str(model_klasifikasi.predict([fitur_input])[0])
+    if prediksi in daftar_tarif_segmen:
+        return prediksi, True
+
+    pred_norm = _normalisasi_nama_barang(prediksi)
+    if pred_norm in indeks_exact:
+        return indeks_exact[pred_norm], True
+    if pred_norm in indeks_bagian_unik:
+        return indeks_bagian_unik[pred_norm], True
+
+    mirip_teks = difflib.get_close_matches(teks_norm, indeks_exact.keys(), n=1, cutoff=0.72)
+    if mirip_teks:
+        return indeks_exact[mirip_teks[0]], True
+
+    mirip_pred = difflib.get_close_matches(pred_norm, indeks_exact.keys(), n=1, cutoff=0.75)
+    if mirip_pred:
+        return indeks_exact[mirip_pred[0]], True
+
+    return prediksi, False
+
+
+def klasifikasi_item_dengan_tarif(
+    teks_asli: str,
+    segmen_tarif: str,
+    indeks_per_segmen: dict[str, tuple[dict[str, str], dict[str, str]]],
+) -> tuple[str, dict, str]:
+    """Petakan item ke layanan resmi segmen aktif; cek segmen lain jika item jelas lintas segmen (mis. Sheet/Bed Pad di nota SPA)."""
+    daftar_aktif = master_tarif["tarif"].get(segmen_tarif, {})
+    idx_exact_aktif, idx_bagian_aktif = indeks_per_segmen[segmen_tarif]
+    teks_norm = _normalisasi_nama_barang(teks_asli)
+
+    # 1. Exact/unik di segmen aktif (mencegah 'Sarung' jatuh ke 'PILLOW CASE KECIL')
+    if teks_norm in idx_exact_aktif:
+        nama_resmi = idx_exact_aktif[teks_norm]
+        return nama_resmi, daftar_aktif[nama_resmi], segmen_tarif
+    if teks_norm in idx_bagian_aktif:
+        nama_resmi = idx_bagian_aktif[teks_norm]
+        return nama_resmi, daftar_aktif[nama_resmi], segmen_tarif
+
+    # 2. Item tulisan tangan lintas segmen (contoh: Sheet / Bed Pad pada nota SPA)
+    segmen_item = _deteksi_segmen_item_tunggal(teks_asli)
+    if segmen_item and segmen_item != segmen_tarif and segmen_item in master_tarif["tarif"]:
+        daftar_lain = master_tarif["tarif"][segmen_item]
+        idx_exact_lain, idx_bagian_lain = indeks_per_segmen[segmen_item]
+        nama_lain, ketemu_lain = _klasifikasi_dalam_segmen(
+            teks_asli, segmen_item, daftar_lain, idx_exact_lain, idx_bagian_lain
+        )
+        if ketemu_lain:
+            return nama_lain, daftar_lain[nama_lain], segmen_item
+
+    # 3. Jalur standar pada segmen aktif
+    nama_aktif, ketemu_aktif = _klasifikasi_dalam_segmen(
+        teks_asli, segmen_tarif, daftar_aktif, idx_exact_aktif, idx_bagian_aktif
+    )
+    info_harga = (
+        daftar_aktif[nama_aktif]
+        if ketemu_aktif
+        else {"harga_normal": 0, "harga_spotting": 0}
+    )
+    return nama_aktif, info_harga, segmen_tarif
 
 
 def _normalisasi_tanggal(raw_date: str) -> str | None:
@@ -134,7 +377,7 @@ def ekstrak_dengan_local_ocr(image_bytes: bytes) -> dict:
     if not hasil_deteksi:
         return {
             "nama_pelanggan": None,
-            "kategori_pelanggan": "VILLA",
+            "kategori_pelanggan": None,
             "tgl_terima": None,
             "tgl_kirim": None,
             "items": []
@@ -163,7 +406,7 @@ def ekstrak_dengan_local_ocr(image_bytes: bytes) -> dict:
         baris_teks.append(" ".join(t for _, t in kelompok_aktif))
 
     nama_pelanggan = None
-    kategori_pelanggan = "VILLA"
+    kategori_pelanggan = None
     tanggal_ditemukan: list[str] = []
     items_ocr: list[dict] = []
 
@@ -177,10 +420,10 @@ def ekstrak_dengan_local_ocr(image_bytes: bytes) -> dict:
     for baris in baris_teks:
         baris_lower = baris.lower()
 
-        # 1. Cek nama pelanggan resmi
+        # 1. Cek nama pelanggan resmi dengan word boundary
         if not nama_pelanggan:
             for nama_resmi, kat_resmi in daftar_pelanggan.items():
-                if nama_resmi.lower() in baris_lower:
+                if re.search(rf"(?<!\w){re.escape(nama_resmi.lower())}(?!\w)", baris_lower):
                     nama_pelanggan = nama_resmi
                     kategori_pelanggan = kat_resmi
                     break
@@ -202,8 +445,18 @@ def ekstrak_dengan_local_ocr(image_bytes: bytes) -> dict:
         teks_barang = re.sub(r"\s+", " ", teks_barang).strip()
 
         if len(teks_barang) >= 3 and angka_list:
-            qty_reg = angka_list[0]
-            qty_spot = angka_list[1] if len(angka_list) > 1 else 0
+            ada_tanda_spot = bool(re.search(r"\b(spot|spotting|noda)\b", baris_lower))
+            if ada_tanda_spot:
+                if len(angka_list) > 1:
+                    qty_reg = angka_list[0]
+                    qty_spot = angka_list[1]
+                else:
+                    qty_reg = 0
+                    qty_spot = angka_list[0]
+            else:
+                qty_reg = sum(angka_list) if "+" in baris_tanpa_ribuan else angka_list[0]
+                qty_spot = 0
+
             items_ocr.append({
                 "teks_asli": teks_barang,
                 "qty_reguler": qty_reg,
@@ -312,7 +565,7 @@ def panggil_gemini_ocr(prompt: str, image_part: dict) -> tuple[str, str, dict]:
     """Panggil Gemini Vision dengan structured output JSON, retry ringan, dan auto-fallback ke model flash cadangan."""
     return _panggil_gemini_json(
         [prompt, image_part],
-        temperature=0.1,
+        temperature=0.0,
         timeout=40,
         max_transient_retries=2,
     )
@@ -380,14 +633,22 @@ async def scan_nota(file: UploadFile = File(...)):
         prompt = """
         Kamu adalah asisten pencatat nota untuk usaha 'Bali Puspa Laundry'.
         Baca foto nota transaksi ini dan ekstrak informasinya ke dalam format JSON murni tanpa teks tambahan.
-        Perhatikan bahwa di nota laundry biasanya terdapat kolom jumlah cucian Reguler (Normal) dan Spotting (noda).
-        Jika hanya ada satu kolom jumlah tanpa keterangan spotting, masukkan seluruh jumlah ke qty_reguler dan isi qty_spotting dengan 0.
-        Jangan tertukar antara kolom JML (jumlah pcs) dengan kolom HARGA atau TOTAL rupiah.
+        Perhatikan aturan pembacaan jumlah (kolom JML):
+        - Jika pada satu baris tertulis penjumlahan seperti "22+21", jumlahkan seluruh angkanya (43) dan masukkan ke qty_reguler. JANGAN memecah penjumlahan ke qty_spotting.
+        - Masukkan jumlah ke qty_spotting HANYA jika pada baris barang tersebut ada tulisan eksplisit "spot", "spotting", atau "noda". Jika tidak ada tulisan tersebut, wajib isi qty_spotting dengan 0.
+        - Jika seluruh jumlah pada baris bertanda "spot"/"spotting"/"noda", isi qty_reguler dengan 0 dan masukkan jumlahnya ke qty_spotting.
+        - Jangan tertukar antara kolom JML (jumlah pcs) dengan kolom HARGA atau TOTAL rupiah.
+        Untuk kategori_pelanggan, periksa secara berurutan:
+        1. Judul segmen yang tercetak di header tabel di atas kolom nama barang (misalnya tulisan "SPA" atau "VILLA" di bawah baris TGL. KIRIM).
+        2. Nama tempat atau jenis item tercetak di nota:
+           - SPA: Handuk Tangan, Handuk Mandi, Mitt, Sarung, Yukata/Kimono, Creadle, Batmatt/Keset S, Apron, Draping, Bandan, Oshigin/Oshigiri/Sapu Tangan, Sarung Sofa, atau Lobby Duster.
+           - VILLA: Bad Pad, Bed Runner, Blanket, Duve, Inner, Pillow Protector, Pillow Case Kecil, Pool Towel, Sheet Double/Single, Bath Mat, atau Bathrobe.
+        3. Jika tetap tidak yakin, isi null (jangan memaksa default ke VILLA).
 
         Gunakan struktur JSON berikut:
         {
           "nama_pelanggan": "nama Villa atau SPA atau pelanggan (atau null jika tidak terbaca)",
-          "kategori_pelanggan": "VILLA atau SPA (tebak dari nama tempat/tulisan di nota, default VILLA)",
+          "kategori_pelanggan": "VILLA, SPA, atau null jika tidak terbaca/tidak yakin",
           "tgl_terima": "YYYY-MM-DD atau null jika tidak terbaca",
           "tgl_kirim": "YYYY-MM-DD atau null jika tidak terbaca",
           "items": [
@@ -429,26 +690,33 @@ async def scan_nota(file: UploadFile = File(...)):
                 _end_obs(span_fallback)
                 raise
 
-        # Tahap 3: Klasifikasi Custom Model Linear SVM & Hitung Tarif
+        # Tahap 3: Deteksi Segmen, Klasifikasi Layanan & Hitung Tarif
         span_svm = _start_obs(root_span, name="3-linear-svm-klasifikasi", as_type="span")
         try:
-            nama_resmi_pelanggan, segmen_tarif = deteksi_pelanggan(
+            nama_resmi_pelanggan, segmen_awal, tingkat_keyakinan = deteksi_pelanggan(
                 hasil_ocr.get("nama_pelanggan"),
                 hasil_ocr.get("kategori_pelanggan")
             )
-            kategori_db = konversi_kategori_db(nama_resmi_pelanggan, segmen_tarif)
+            items_ocr_raw = hasil_ocr.get("items") or []
+            segmen_tarif, yakin_dari_item, skor_spa, skor_villa = tentukan_segmen_final(
+                segmen_awal, tingkat_keyakinan, items_ocr_raw
+            )
+            kategori_db = konversi_kategori_db(segmen_tarif)
 
             tgl_terima = hasil_ocr.get("tgl_terima")
             tgl_kirim = hasil_ocr.get("tgl_kirim")
             if tgl_terima and tgl_kirim and tgl_kirim < tgl_terima:
                 tgl_kirim = None
 
-            daftar_tarif_segmen = master_tarif["tarif"].get(segmen_tarif, {})
+            indeks_per_segmen = {
+                seg: _bangun_indeks_tarif(tarif_dict)
+                for seg, tarif_dict in master_tarif["tarif"].items()
+            }
             items_terproses = []
             total_item = 0
             total_keseluruhan = 0
 
-            for item in hasil_ocr.get("items", []):
+            for item in items_ocr_raw:
                 teks_asli = str(item.get("teks_asli") or "").strip()
                 if not teks_asli:
                     continue
@@ -458,15 +726,14 @@ async def scan_nota(file: UploadFile = File(...)):
                 if (qty_reguler + qty_spotting) <= 0:
                     continue
 
-                fitur_input = f"{segmen_tarif} | {teks_asli}".upper()
-                nama_barang_resmi = str(model_klasifikasi.predict([fitur_input])[0])
-
-                info_harga = daftar_tarif_segmen.get(
-                    nama_barang_resmi,
-                    {"harga_normal": 0, "harga_spotting": 0}
+                nama_barang_resmi, info_harga, _ = klasifikasi_item_dengan_tarif(
+                    teks_asli,
+                    segmen_tarif,
+                    indeks_per_segmen,
                 )
                 harga_normal = info_harga["harga_normal"]
-                harga_spotting = info_harga["harga_spotting"]
+                # Tampilkan harga_spotting hanya jika memang ada jumlah_spotting > 0
+                harga_spotting = info_harga["harga_spotting"] if qty_spotting > 0 else 0
                 total_harga_barang = (qty_reguler * harga_normal) + (qty_spotting * harga_spotting)
 
                 total_item += (qty_reguler + qty_spotting)
@@ -500,7 +767,13 @@ async def scan_nota(file: UploadFile = File(...)):
                 span_svm,
                 output={
                     "ocr_engine": engine_dipakai,
+                    "segmen_awal": segmen_awal,
+                    "keyakinan_pelanggan": tingkat_keyakinan,
+                    "skor_spa": skor_spa,
+                    "skor_villa": skor_villa,
+                    "yakin_dari_item": yakin_dari_item,
                     "segmen": segmen_tarif,
+                    "kategori_db": kategori_db,
                     "jumlah_item": len(items_terproses)
                 },
             )
