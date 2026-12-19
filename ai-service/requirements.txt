@@ -1,0 +1,12 @@
+fastapi
+uvicorn[standard]
+python-multipart
+python-dotenv
+google-generativeai
+rapidocr-onnxruntime
+scikit-learn
+joblib
+pandas
+numpy
+pillow
+langfuse>=5.3.0,<6.0.0

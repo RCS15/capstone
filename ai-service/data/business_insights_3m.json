@@ -1,0 +1,113 @@
+{
+  "periode_historis": "2025-12 s.d. 2026-11",
+  "periode_proyeksi": "2026-12 s.d. 2027-02",
+  "silhouette_score_k4": 0.6247,
+  "ses_mape_aqua_perla_pct": 15.34,
+  "seasonal_lift_des_feb_pct": 10.68,
+  "ringkasan_skenario": [
+    {
+      "Skenario": "S1 - Status Quo (Tanpa Intervensi)",
+      "Total_Proyeksi_Pendapatan": 5209636,
+      "Total_Estimasi_Nota": 54,
+      "Total_Estimasi_Item": 1894,
+      "Potensi_Dgn_Upsell_Spotting": 5356096
+    },
+    {
+      "Skenario": "S2 - Realistis (Win-Back Prioritas Villa)",
+      "Total_Proyeksi_Pendapatan": 62351051,
+      "Total_Estimasi_Nota": 237,
+      "Total_Estimasi_Item": 9210,
+      "Potensi_Dgn_Upsell_Spotting": 64103948
+    },
+    {
+      "Skenario": "S3 - Optimistis (Pemulihan Penuh + Nataru)",
+      "Total_Proyeksi_Pendapatan": 95439428,
+      "Total_Estimasi_Nota": 409,
+      "Total_Estimasi_Item": 16078,
+      "Potensi_Dgn_Upsell_Spotting": 98122550
+    }
+  ],
+  "detail_proyeksi_bulanan": [
+    {
+      "Skenario": "S1 - Status Quo (Tanpa Intervensi)",
+      "Bulan": "2026-12",
+      "Target_Mitra_Aktif": 1,
+      "Indeks_Musiman": 1.097,
+      "Proyeksi_Pendapatan": 1799904,
+      "Estimasi_Nota": 19,
+      "Estimasi_Item_Pcs": 654
+    },
+    {
+      "Skenario": "S1 - Status Quo (Tanpa Intervensi)",
+      "Bulan": "2027-01",
+      "Target_Mitra_Aktif": 1,
+      "Indeks_Musiman": 0.9999,
+      "Proyeksi_Pendapatan": 1640584,
+      "Estimasi_Nota": 17,
+      "Estimasi_Item_Pcs": 597
+    },
+    {
+      "Skenario": "S1 - Status Quo (Tanpa Intervensi)",
+      "Bulan": "2027-02",
+      "Target_Mitra_Aktif": 1,
+      "Indeks_Musiman": 1.0783,
+      "Proyeksi_Pendapatan": 1769148,
+      "Estimasi_Nota": 18,
+      "Estimasi_Item_Pcs": 643
+    },
+    {
+      "Skenario": "S2 - Realistis (Win-Back Prioritas Villa)",
+      "Bulan": "2026-12",
+      "Target_Mitra_Aktif": 4,
+      "Indeks_Musiman": 1.097,
+      "Proyeksi_Pendapatan": 16039695,
+      "Estimasi_Nota": 61,
+      "Estimasi_Item_Pcs": 2335
+    },
+    {
+      "Skenario": "S2 - Realistis (Win-Back Prioritas Villa)",
+      "Bulan": "2027-01",
+      "Target_Mitra_Aktif": 6,
+      "Indeks_Musiman": 0.9999,
+      "Proyeksi_Pendapatan": 21312826,
+      "Estimasi_Nota": 76,
+      "Estimasi_Item_Pcs": 2962
+    },
+    {
+      "Skenario": "S2 - Realistis (Win-Back Prioritas Villa)",
+      "Bulan": "2027-02",
+      "Target_Mitra_Aktif": 8,
+      "Indeks_Musiman": 1.0783,
+      "Proyeksi_Pendapatan": 24998530,
+      "Estimasi_Nota": 100,
+      "Estimasi_Item_Pcs": 3913
+    },
+    {
+      "Skenario": "S3 - Optimistis (Pemulihan Penuh + Nataru)",
+      "Bulan": "2026-12",
+      "Target_Mitra_Aktif": 8,
+      "Indeks_Musiman": 1.097,
+      "Proyeksi_Pendapatan": 25433115,
+      "Estimasi_Nota": 102,
+      "Estimasi_Item_Pcs": 3981
+    },
+    {
+      "Skenario": "S3 - Optimistis (Pemulihan Penuh + Nataru)",
+      "Bulan": "2027-01",
+      "Target_Mitra_Aktif": 12,
+      "Indeks_Musiman": 0.9999,
+      "Proyeksi_Pendapatan": 31743831,
+      "Estimasi_Nota": 130,
+      "Estimasi_Item_Pcs": 5129
+    },
+    {
+      "Skenario": "S3 - Optimistis (Pemulihan Penuh + Nataru)",
+      "Bulan": "2027-02",
+      "Target_Mitra_Aktif": 16,
+      "Indeks_Musiman": 1.0783,
+      "Proyeksi_Pendapatan": 38262482,
+      "Estimasi_Nota": 177,
+      "Estimasi_Item_Pcs": 6968
+    }
+  ]
+}
