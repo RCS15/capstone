@@ -1,16 +1,6 @@
----
-title: Bali Puspa Laundry AI Service
-emoji: 🧺
-colorFrom: blue
-colorTo: indigo
-sdk: docker
-app_port: 7860
-pinned: false
----
-
 # Bali Puspa Laundry — AI Service
 
-Microservice kecerdasan buatan berbasis **FastAPI** untuk mendigitalisasi nota transaksi tulisan tangan dan cetak di **Bali Puspa Laundry** menjadi data terstruktur siap simpan ke database, menghasilkan *insight* serta strategi bisnis 3 bulan ke depan berbasis data operasional, lengkap dengan pemetaan layanan resmi, perhitungan tarif otomatis, mekanisme *fallback* otomatis, dan *AI observability* berbasis **Langfuse (OpenTelemetry)**.
+Microservice kecerdasan buatan berbasis **FastAPI** untuk mendigitalisasi nota transaksi tulisan tangan dan cetak di **Bali Puspa Laundry** menjadi data terstruktur siap simpan ke database, menghasilkan *insight* serta strategi bisnis 3 bulan ke depan berbasis data operasional/simulasi, lengkap dengan pemetaan layanan resmi, perhitungan tarif otomatis, mekanisme *fallback* otomatis, dan *AI observability* berbasis **Langfuse (OpenTelemetry)**.
 
 ---
 
@@ -21,7 +11,7 @@ Operasional pencatatan nota dan analisis performa di **Bali Puspa Laundry** (mel
 1. **Pemisahan Kolom Reguler dan Spotting**: Setiap item cucian memiliki dua jenis layanan dengan tarif berbeda, yaitu **Reguler (Normal)** dan **Spotting (penanganan noda)**. Penginputan manual berisiko tertukar antara jumlah reguler dan jumlah spotting.
 2. **Variasi Penulisan Kasir & Singkatan**: Penulisan nama barang di nota kerap menggunakan singkatan, bahasa campuran, atau *typo* (misalnya `BT` untuk `BATH TOWEL`, `BP KING` untuk `BAD PAD KING`, `KESET` untuk `BATH MAT`, atau `KIMONO` untuk `YUKATA / KIMONO` di segmen SPA).
 3. **Risiko Salah Hitung & Beban Administrasi**: Terdapat **40 aturan tarif** yang berbeda antara segmen `VILLA` (21 item) dan `SPA` (19 item). Pencocokan tarif dan penjumlahan total secara manual memakan waktu dan rentan *human error*.
-4. **Kebutuhan Ringkasan & Strategi Bisnis**: Pemilik usaha membutuhkan rekomendasi taktis berbasis data historis dan proyeksi 3 skenario untuk mencegah *churn* mitra B2B serta mendorong *upselling* layanan Spotting (6,71% volume item, tetapi menyumbang 12,64% total omzet).
+4. **Kebutuhan Ringkasan & Strategi Bisnis**: Pemilik usaha membutuhkan rekomendasi taktis berbasis pola transaksi dan proyeksi 3 skenario untuk mencegah *churn* mitra B2B serta mendorong *upselling* layanan Spotting (pada data transaksi simulasi tercatat 6,71% volume item dengan kontribusi 12,64% total omzet; angka bersifat ilustratif sebelum memakai data operasional penuh).
 
 **Solusi AI Service**:
 Menggabungkan **Gemini Vision** (dengan cadangan otomatis **RapidOCR** saat API/koneksi bermasalah) untuk mengekstrak foto nota secara terstruktur, model **TF-IDF + Linear SVM** untuk memetakan teks item ke nama layanan resmi sesuai `master_tarif.json`, serta endpoint **Generate Insight** yang memadukan Gemini dengan baseline proyeksi Data Science (`data/business_insights_3m.json`).
@@ -65,10 +55,10 @@ flowchart LR
    - **Prompt Anti-Tertukar Kolom**: Instruksi prompt menegaskan agar kolom `JML` (jumlah pcs) tidak tertukar dengan kolom `HARGA` atau `TOTAL` rupiah.
    - **Fallback Otomatis (`ekstrak_dengan_local_ocr`)**: Jika seluruh kandidat Gemini gagal, sistem beralih ke **RapidOCR** (`rapidocr_onnxruntime`), menyusun ulang baris teks berdasarkan *bounding box* (`y` dengan toleransi `18` px lalu urut `x`), menghapus nominal harga ribuan bertitik/koma terlebih dahulu, lalu mengekstrak nama barang dan kuantitas wajar (`1–100`) agar harga tidak terbaca sebagai jumlah item.
 3. **Deteksi Pelanggan & Klasifikasi Item**:
-   - **Deteksi Pelanggan (`deteksi_pelanggan`)**: Mencocokkan nama pelanggan hasil OCR ke daftar 16 Villa/SPA resmi melalui *exact match*, *substring match*, dan *fuzzy matching* (`difflib.get_close_matches` dengan `cutoff=0.7`), lalu memetakan kategori database (`harian`, `villa`, `lainnya` untuk SPA) via `konversi_kategori_db`.
+   - **Deteksi Pelanggan (`deteksi_pelanggan`)**: Mencocokkan nama pelanggan hasil OCR ke daftar 16 Villa/SPA (`master_tarif.json`) melalui *exact match*, *substring match*, dan *fuzzy matching* (`difflib.get_close_matches` dengan `cutoff=0.7`), lalu memetakan kategori database (`harian`, `villa`, `lainnya` untuk SPA) via `konversi_kategori_db`.
    - **Klasifikasi Layanan (`model_klasifikasi.pkl`)**: Pipeline `FeatureUnion` TF-IDF + `LinearSVC` memprediksi nama barang resmi dari input berformat `"SEGMEN | TEKS_ASLI"`, kemudian menghitung `harga_normal`, `harga_spotting`, dan `total_harga_barang` dari `master_tarif.json`.
 4. **Business Insight Generator (`POST /api/v1/generate-insight`)**:
-   - Memuat proyeksi resmi 3 skenario dari `data/business_insights_3m.json` (`S1` Status Quo, `S2` Realistis Win-Back Villa + upsell Spotting, `S3` Optimistis), `silhouette_score_k4` (clustering K=4), dan `seasonal_lift_des_feb_pct` (Nataru Desember–Februari).
+   - Memuat proyeksi 3 skenario dari `data/business_insights_3m.json` (`S1` Status Quo, `S2` Realistis Win-Back Villa + upsell Spotting, `S3` Optimistis), `silhouette_score_k4` (clustering K=4), dan `seasonal_lift_des_feb_pct` (Nataru Desember–Februari).
    - Memanggil `_panggil_gemini_json` dengan `temperature=0.3`, `timeout=30` detik, dan retry ringan maks `2×`.
    - Saat Gemini mengalami error *transient* (`503`/`504`/timeout), endpoint otomatis mengembalikan HTTP `200` melalui `_bangun_fallback_insight_ds()` berbasis `business_insights_3m.json` (atau baseline statis bila file JSON tidak tersedia) dengan catatan sumber fallback di field `catatan_risiko`.
 5. **AI Observability (`Langfuse` OpenTelemetry)**:
@@ -86,18 +76,22 @@ flowchart LR
 
 ## 3. Sumber Dataset, API, dan Library
 
-| Komponen | Sumber / Nama | Keterangan Penggunaan |
-| :--- | :--- | :--- |
-| **Dataset Transaksi** | `data/transaksi_nota.csv` | **1.500** transaksi nota bersih Bali Puspa Laundry (`995` nota segmen `VILLA`, `505` nota segmen `SPA`) yang mencakup **16 pelanggan resmi** (`8` Villa, `8` SPA). |
-| **Dataset Detail Item** | `data/detail_barang.csv` | **5.195** baris item transaksi bersih berisi nama barang, jumlah reguler, harga normal, jumlah spotting, harga spotting, dan total harga barang. |
-| **Proyeksi Bisnis DS** | `data/business_insights_3m.json` | Ringkasan proyeksi 3 skenario (`S1`, `S2`, `S3`), *Silhouette Score* K=4, dan *seasonal lift* Nataru yang disuntikkan ke prompt & fallback `/api/v1/generate-insight`. |
-| **Kamus Tarif Resmi** | `models/master_tarif.json` | Dihasilkan oleh `notebooks/ekstrak_kamus.py`; berisi **16 pelanggan** dan **40 pasangan kategori–tarif** (`21` item `VILLA`, `19` item `SPA`; `39` nama barang unik). |
-| **LLM / Vision API** | Google Gemini API (`google-generativeai`) | Ekstraksi OCR terstruktur & pembuatan insight bisnis (`gemini-2.5-flash`, `gemini-3.8-flash`, `gemini-2.5-flash-lite`). |
-| **Offline OCR Engine** | `rapidocr-onnxruntime` | Mesin OCR lokal berbasis ONNX Runtime sebagai cadangan otomatis saat Gemini tidak tersedia. |
-| **Machine Learning** | `scikit-learn`, `joblib`, `pandas`, `numpy` | Pelatihan dan inferensi pipeline TF-IDF (`FeatureUnion`) + `LinearSVC` (`models/model_klasifikasi.pkl`). |
-| **Web Framework & Server** | `fastapi`, `uvicorn[standard]`, `python-multipart` | Penyedia REST API asinkron, validasi upload file `multipart/form-data`, dan dokumentasi Swagger UI. |
-| **Image Processing** | `pillow` | *EXIF transpose*, konversi RGB, *resizing*, peningkatan kontras, dan kompresi JPEG. |
-| **Observability & Env** | `langfuse>=5.3.0,<6.0.0`, `python-dotenv` | Pelacakan trace, generasi LLM, token usage, dan fallback melalui OpenTelemetry ke Langfuse Cloud, serta pembacaan variabel `.env`. |
+| Komponen | Sumber / Nama | Jenis Data / Lisensi | Keterangan Penggunaan |
+| :--- | :--- | :--- | :--- |
+| **Daftar Tarif Resmi** | `dataset/daftar_harga_barang.csv` *(folder DS)* | **Primer UMKM** | Daftar harga layanan resmi Bali Puspa Laundry atas izin pemilik usaha; menjadi acuan tarif dalam `models/master_tarif.json`. |
+| **Daftar Pelanggan** | `dataset/daftar_villa_spa.csv` *(folder DS)* | **Campuran** (Primer UMKM & Sintetis) | Gabungan sebagian pelanggan asli Bali Puspa Laundry dan tambahan simulasi untuk melengkapi kategori `SPA` yang jumlah aslinya terbatas (`16` entitas: `8` Villa, `8` SPA). |
+| **Dataset Transaksi** | `data/transaksi_nota.csv` | **Dummy / Sintetis** | **1.500** transaksi nota simulasi bersih (`995` nota segmen `VILLA`, `505` nota segmen `SPA`) yang dibuat menyerupai format nota fisik UMKM. |
+| **Dataset Detail Item** | `data/detail_barang.csv` | **Dummy / Sintetis** | **5.195** baris item transaksi simulasi bersih berisi nama barang, jumlah reguler, harga normal, jumlah spotting, harga spotting, dan total harga barang. |
+| **Proyeksi Bisnis DS** | `data/business_insights_3m.json` | **Dummy / Sintetis** *(hasil olahan DS)* | Ringkasan proyeksi 3 skenario (`S1`, `S2`, `S3`), *Silhouette Score* K=4, dan *seasonal lift* Nataru yang disuntikkan ke prompt & fallback `/api/v1/generate-insight`. |
+| **Kamus Tarif Resmi** | `models/master_tarif.json` | **Turunan** (Primer + Campuran) | Dihasilkan oleh `notebooks/ekstrak_kamus.py`; berisi **16 pelanggan** dan **40 pasangan kategori–tarif** (`21` item `VILLA`, `19` item `SPA`; `39` nama barang unik). |
+| **LLM / Vision API** | Google Gemini API (`google-generativeai`) | API proprietary | Ekstraksi OCR terstruktur & pembuatan insight bisnis (`gemini-2.5-flash`, `gemini-3.8-flash`, `gemini-2.5-flash-lite`). |
+| **Offline OCR Engine** | `rapidocr-onnxruntime` | Library open-source | Mesin OCR lokal berbasis ONNX Runtime sebagai cadangan otomatis saat Gemini tidak tersedia. |
+| **Machine Learning** | `scikit-learn`, `joblib`, `pandas`, `numpy` | Library open-source | Pelatihan dan inferensi pipeline TF-IDF (`FeatureUnion`) + `LinearSVC` (`models/model_klasifikasi.pkl`). |
+| **Web Framework & Server** | `fastapi`, `uvicorn[standard]`, `python-multipart` | Library open-source | Penyedia REST API asinkron, validasi upload file `multipart/form-data`, dan dokumentasi Swagger UI. |
+| **Image Processing** | `pillow` | Library open-source | *EXIF transpose*, konversi RGB, *resizing*, peningkatan kontras, dan kompresi JPEG. |
+| **Observability & Env** | `langfuse>=5.3.0,<6.0.0`, `python-dotenv` | Layanan/Library pihak ketiga | Pelacakan trace, generasi LLM, token usage, dan fallback melalui OpenTelemetry ke Langfuse Cloud, serta pembacaan variabel `.env`. |
+
+> **Catatan Batasan Data:** Dataset proyek menggabungkan **data primer UMKM** (`daftar_harga_barang.csv` dan sebagian `daftar_villa_spa.csv`) dengan **data transaksi sintetis** (`transaksi_nota.csv`, `detail_barang.csv`, dan hasil olahannya) yang dimodelkan menyerupai format nota asli Bali Puspa Laundry. Mengingat durasi pengembangan capstone sekitar **2 minggu**, digitalisasi penuh seluruh arsip nota fisik tulisan tangan belum dapat diselesaikan sehingga *insight* bisnis dan metrik transaksi bersifat **ilustratif** sebagai validasi alur sistem, bukan kondisi penjualan operasional sesungguhnya.
 
 ---
 
@@ -127,8 +121,8 @@ Pada `preprocess_image()` di `app/main.py` (untuk input Gemini Vision):
 Proses pelatihan dan evaluasi model didefinisikan dalam `notebooks/train_model.py` dengan langkah-langkah berikut:
 
 ### A. Pemeriksaan Distribusi Kelas & Augmentasi Data
-- **Data Asli**: `5.195` baris dari penggabungan `detail_barang.csv` dan `transaksi_nota.csv` mencakup **39 kelas nama barang unik**, dengan jumlah sampel per kelas berkisar antara **79 hingga 244** baris.
-- **Augmentasi Variasi Teks Nota**: Untuk mengatasi variasi penulisan kasir yang jarang muncul di data historis bersih, disusun daftar `variasi_nota` berisi singkatan, padanan bahasa Indonesia–Inggris, dan *typo* umum pada segmen `VILLA` dan `SPA` (masing-masing variasi direplikasi `4×`), menghasilkan **500 baris data augmentasi tambahan**.
+- **Data Dasar**: `5.195` baris dari penggabungan `detail_barang.csv` dan `transaksi_nota.csv` (data transaksi sintetis berbasis daftar tarif resmi UMKM) mencakup **39 kelas nama barang unik**, dengan jumlah sampel per kelas berkisar antara **79 hingga 244** baris.
+- **Augmentasi Variasi Teks Nota**: Untuk mengatasi variasi penulisan kasir yang jarang muncul di data dasar, disusun daftar `variasi_nota` berisi singkatan, padanan bahasa Indonesia–Inggris, dan *typo* umum pada segmen `VILLA` dan `SPA` (masing-masing variasi direplikasi `4×`), menghasilkan **500 baris data augmentasi tambahan**.
 - **Dataset Gabungan & Keseimbangan Pembagian**: Total data menjadi **5.695 baris** dengan rentang distribusi **91 hingga 276** sampel per kelas (terbanyak: `FACE TOWEL` sebanyak `276` baris; tersedikit: `PILLOW CASES / SARUNG BANTAL S` sebanyak `91` baris).
 - **Stratified Split**: Data dibagi menjadi **80% data latih (`4.556` baris)** dan **20% data uji (`1.139` baris)** menggunakan `train_test_split(..., test_size=0.2, random_state=42, stratify=y)` agar proporsi seluruh 39 kelas terjaga seimbang pada set latih dan set uji.
 
@@ -143,7 +137,12 @@ Kedua kandidat model dilatih menggunakan *feature extractor* yang sama (`Feature
 ### C. Alasan Pemilihan `Linear SVM`
 1. **Performa Tertinggi pada Data Uji**: `LinearSVC` mencapai **Accuracy 100.00%** dan **Weighted F1-Score 1.0000**, mengungguli `MultinomialNB` (`96.93%` / `0.9643`) pada teks pendek bernuansa singkatan dan *typo*.
 2. **Optimal untuk Fitur TF-IDF Berdimensi Tinggi**: Gabungan *word n-gram* dan *character n-gram* menghasilkan matriks fitur *sparse* berdimensi tinggi; *hyperplane* margin maksimum pada `LinearSVC` lebih presisi memisahkan kelas yang mirip (misalnya `PILLOW CASE KECIL` vs `PILLOW CASES / SARUNG BANTAL S`, atau `SHEET DOUBLE` vs `SHEET SINGLE`) dibanding asumsi independensi fitur pada Naive Bayes.
-3. **Seleksi Otomatis & Inferensi Cepat**: Script pelatihan otomatis memilih model dengan `weighted F1-score` terbaik (`model_svm if f1_svm >= f1_nb else model_nb`) dan menyimpannya ke `models/model_klasifikasi.pkl` untuk inferensi milidetik di FastAPI.
+3. **Seleksi Otomatis & Inferensi Cepat**: Script pelatihan otomatis memilih model dengan `Weighted F1-Score` terbaik (`model_svm if f1_svm >= f1_nb else model_nb`) dan menyimpannya ke `models/model_klasifikasi.pkl` untuk inferensi milidetik di FastAPI.
+
+### D. Keterbatasan Data & Evaluasi
+- Dataset pelatihan dan pengujian model klasifikasi bersumber dari data sintetis hasil augmentasi teks yang mengacu pada daftar tarif resmi UMKM (bukan ribuan foto nota tulisan tangan asli), karena durasi pengembangan capstone sekitar **2 minggu** belum memungkinkan digitalisasi penuh seluruh arsip nota fisik.
+- Oleh karena itu, skor **100.00%** pada data uji sintetis **belum dapat disimpulkan sebagai performa identik** pada foto nota nyata dengan variasi tulisan tangan, pencahayaan, atau singkatan baru.
+- Sebagai mitigasi risiko salah baca, hasil ekstraksi AI tetap melalui tahap verifikasi dan koreksi manual oleh staf sebelum disimpan ke database.
 
 ---
 
@@ -157,17 +156,21 @@ Kedua kandidat model dilatih menggunakan *feature extractor* yang sama (`Feature
 | `POST` | `/api/v1/scan-nota` | Memindai foto nota laundry (`multipart/form-data`), mengekstrak item & kuantitas, mengklasifikasikan layanan, dan menghitung total tarif. |
 | `POST` | `/api/v1/generate-insight` | Menghasilkan ringkasan performa, analisis tren, strategi 3 bulan ke depan, dan catatan risiko UMKM Bali Puspa Laundry dalam JSON terstruktur. |
 
-### Dokumentasi Interaktif
-Setelah server berjalan lokal, dokumentasi OpenAPI tersedia di:
-- **Swagger UI**: `http://127.0.0.1:8000/docs`
-- **ReDoc**: `http://127.0.0.1:8000/redoc`
+### Dokumentasi Interaktif & Akses API
+- **Production (Railway):**
+  - **Base URL / Health Check**: `https://capstone-production-1d058696.up.railway.app/`
+  - **Swagger UI**: `https://capstone-production-1d058696.up.railway.app/docs`
+  - **ReDoc**: `https://capstone-production-1d058696.up.railway.app/redoc`
+- **Pengembangan Lokal:**
+  - **Swagger UI**: `http://127.0.0.1:8000/docs`
+  - **ReDoc**: `http://127.0.0.1:8000/redoc`
 
 ### Contoh Request `POST /api/v1/scan-nota`
 - **Content-Type**: `multipart/form-data`
 - **Field**: `file` (gambar dengan MIME type `image/*`, misalnya `.jpg`, `.jpeg`, `.png`)
 
 ```bash
-curl -X POST "[http://127.0.0.1:8000/api/v1/scan-nota](http://127.0.0.1:8000/api/v1/scan-nota)" \
+curl -X POST "[https://capstone-production-1d058696.up.railway.app/api/v1/scan-nota](https://capstone-production-1d058696.up.railway.app/api/v1/scan-nota)" \
   -H "accept: application/json" \
   -F "file=@contoh_nota.jpg;type=image/jpeg"
 ```
@@ -261,7 +264,7 @@ curl -X POST "[http://127.0.0.1:8000/api/v1/scan-nota](http://127.0.0.1:8000/api
 ```
 
 ### Catatan Integrasi dengan Next.js & Supabase
-- Aplikasi Next.js memanggil AI Service melalui route proxy internal **`POST /api/ai/scan-nota`**.
+- Aplikasi Next.js memanggil AI Service melalui route proxy internal **`POST /api/ai/scan-nota`** (serta endpoint analisis bisnis).
 - Komponen **`src/components/transaksi/AddTransactionView.jsx`** menggunakan kamus alias **`OCR_CATALOG_ALIASES`** dan memprioritaskan *exact match* sebelum *partial match* aman (blokir pencocokan parsial `"sheet"` agar `"SHEET DOUBLE"` tidak tergabung ke `"SHEET"`, serta memetakan `"PILLOW CASE KECIL"` ke `"PILLOW CASES S"`).
 - Apabila terdapat item hasil OCR yang belum terdaftar di katalog aktif Supabase, UI menampilkan peringatan kuning di bawah ringkasan ekstraksi.
 - **Aturan Tarif Final**: Total transaksi akhir selalu dihitung dari **katalog barang aktif di Supabase** (`public.barang`), bukan nominal tulisan tangan di kertas nota.
@@ -342,22 +345,22 @@ Server berjalan di `http://127.0.0.1:8000` (`GET /` untuk *health check* dan `/d
 
 ## 8. Deployment & Troubleshooting
 
-### Split Deployment (Next.js di Vercel + `ai-service` di Cloud Python)
+### Split Deployment (Next.js di Vercel + `ai-service` di Railway)
 Karena **Vercel** ditujukan untuk aplikasi Next.js/Node.js sedangkan `ai-service` membutuhkan runtime **Python** beserta *dependency* ML/OCR (`rapidocr-onnxruntime`, `scikit-learn`, `numpy`, `pillow`), keduanya di-deploy terpisah dari repositori yang sama:
 
 1. **Frontend/Backend Next.js**: Tetap di-deploy ke **Vercel**.
-2. **`ai-service` (FastAPI)**: Di-deploy ke platform hosting Python/Docker seperti **Render**, **Railway**, atau **Hugging Face Spaces**:
-   - **Root Directory**: `ai-service`
-   - **Build Command**: `pip install -r requirements.txt`
-   - **Start Command**:
-     ```bash
-     uvicorn app.main:app --host 0.0.0.0 --port $PORT
-     ```
-   - **Environment Variables wajib**: `GEMINI_API_KEY` (server akan gagal *startup* jika variabel ini kosong). Opsional: `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `LANGFUSE_HOST`.
-   - **File wajib di repo**: Pastikan `requirements.txt`, `models/model_klasifikasi.pkl`, `models/master_tarif.json`, dan `data/business_insights_3m.json` ikut ter-push ke GitHub (tidak terhalang `.gitignore`).
-3. **Menghubungkan Keduanya**: Masukkan URL publik `ai-service` yang dihasilkan ke *Environment Variables* Vercel yang mengarah ke backend AI (tanpa garis miring ganda di akhir URL). `CORSMiddleware` di `app/main.py` sudah mengizinkan akses lintas origin.
+2. **`ai-service` (FastAPI)**: Di-deploy menggunakan **Docker (`ai-service/Dockerfile`)** di **Railway** pada URL publik:
+   - **Base URL**: `https://capstone-production-1d058696.up.railway.app`
+   - **Swagger UI**: `https://capstone-production-1d058696.up.railway.app/docs`
+   - **Konfigurasi Railway**:
+     - **Branch**: `frontend-backend`
+     - **Root Directory**: `ai-service`
+     - **Builder**: `Dockerfile` (otomatis membaca variabel `PORT` dari Railway)
+     - **Environment Variables wajib**: `GEMINI_API_KEY` (server akan gagal *startup* jika variabel ini kosong). Opsional: `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `LANGFUSE_HOST`. Biarkan `PORT` kosong agar diisi otomatis oleh Railway.
+     - **File wajib di repo**: `Dockerfile`, `requirements.txt`, `models/model_klasifikasi.pkl`, `models/master_tarif.json`, dan `data/business_insights_3m.json`.
+3. **Menghubungkan Keduanya**: Masukkan URL publik Railway (`https://capstone-production-1d058696.up.railway.app`, **tanpa garis miring di akhir**) ke *Environment Variables* Vercel yang mengarah ke backend AI, lalu lakukan *redeploy* Vercel. `CORSMiddleware` di `app/main.py` sudah mengizinkan akses lintas origin.
 
 ### Catatan Troubleshooting & Pengembangan Lanjutan
-- **Hasil scan selalu `local-ocr-fallback`**: Cek baris `[SCAN-NOTA GEMINI ERROR]` di log terminal/server untuk melihat error spesifik dari setiap model (biasanya kuota *free tier* `429`, `API_KEY_INVALID`, atau model kadaluarsa `404`).
-- **Cold start pada hosting gratis**: Jika menggunakan *tier* gratis (mis. Render), buka dulu URL root `GET /` sebelum demo agar server aktif kembali.
+- **Hasil scan selalu `local-ocr-fallback`**: Cek baris `[SCAN-NOTA GEMINI ERROR]` di **Deploy Logs** Railway (atau terminal lokal) untuk melihat error spesifik dari setiap model (biasanya kuota *free tier* `429`, `API_KEY_INVALID`, atau model kadaluarsa `404`).
+- **Tampilan Swagger/status awal**: Pastikan deployment aktif di Railway menunjukkan status `Active` dan log `Uvicorn running on http://0.0.0.0:...`.
 - **Catatan *deprecation* SDK**: Package `google-generativeai` sudah menampilkan peringatan penghentian dukungan; migrasi ke SDK terbaru `google-genai` direkomendasikan pada iterasi pengembangan berikutnya.
