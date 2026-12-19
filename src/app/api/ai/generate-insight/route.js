@@ -5,7 +5,7 @@ import { createClient } from "@/lib/supabase/server";
 const AI_SERVICE_URL =
   process.env.AI_SERVICE_URL ||
   process.env.NEXT_PUBLIC_AI_SERVICE_URL ||
-  "http://127.0.0.1:8000";
+  "https://capstone-production-1d058696.up.railway.app";
 const PAGE_SIZE = 500;
 const DETAIL_BATCH_SIZE = 100;
 const ALLOWED_PERIODS = new Set(["3 bulan ke depan", "Kuartal 1 2027"]);

@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 const AI_SERVICE_URL =
   process.env.AI_SERVICE_URL ||
   process.env.NEXT_PUBLIC_AI_SERVICE_URL ||
-  "http://127.0.0.1:8000";
+  "https://capstone-production-1d058696.up.railway.app";
 
 export async function POST(request) {
   try {
@@ -42,7 +42,7 @@ export async function POST(request) {
     return NextResponse.json(
       {
         message:
-          "Tidak dapat terhubung ke server AI Service (pastikan FastAPI port 8000 aktif).",
+          "Tidak dapat terhubung ke server AI Service. Pastikan layanan tersedia.",
         error: error.message,
       },
       { status: 502 }
