@@ -30,6 +30,16 @@ function validateOptionalText(value, field, maxLength) {
   return normalized || null;
 }
 
+export function validateOptionalPhoneNumber(value) {
+  const phoneNumber = validateOptionalText(value, 'Nomor telepon', 20);
+
+  if (phoneNumber && !/^\d+$/.test(phoneNumber)) {
+    throw new ValidationError('Nomor telepon hanya boleh berisi angka');
+  }
+
+  return phoneNumber;
+}
+
 export function validateCreatePelanggan(body) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     throw new ValidationError('Format data tidak valid');
@@ -62,11 +72,7 @@ export function validateCreatePelanggan(body) {
       'Alamat',
       500
     ),
-    no_telepon: validateOptionalText(
-      body.no_telepon,
-      'Nomor telepon',
-      20
-    ),
+    no_telepon: validateOptionalPhoneNumber(body.no_telepon),
     catatan: validateOptionalText(
       body.catatan,
       'Catatan',

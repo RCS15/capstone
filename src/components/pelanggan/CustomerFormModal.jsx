@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { UserPlus, Check, Save } from "lucide-react";
 import Modal from "@/components/ui/Modal";
+import { validateOptionalPhoneNumber } from "@/validators/pelanggan-validator";
 
 const field = "w-full rounded-lg border border-line bg-surface px-3.5 py-2.5 text-sm outline-none focus:border-ink focus:ring-2 focus:ring-ink/15 aria-[invalid=true]:border-danger";
 const label = "mb-1.5 block text-xs font-semibold uppercase tracking-wide text-ink";
@@ -29,6 +30,11 @@ export default function CustomerFormModal({ customer, onSave, onClose }) {
     e.preventDefault();
     const next = {};
     if (!f.nama_pelanggan.trim()) next.nama_pelanggan = "Nama wajib diisi.";
+    try {
+      validateOptionalPhoneNumber(f.no_telepon);
+    } catch (error) {
+      next.no_telepon = error.message;
+    }
     setErr(next);
     if (Object.keys(next).length) return;
 
@@ -80,7 +86,8 @@ export default function CustomerFormModal({ customer, onSave, onClose }) {
         </div>
         <div>
           <label htmlFor="no_telepon" className={label}>Nomor telepon</label>
-          <input id="no_telepon" maxLength={20} value={f.no_telepon} onChange={set("no_telepon")} placeholder="Nomor telepon" inputMode="tel" className={field} />
+          <input id="no_telepon" maxLength={20} value={f.no_telepon} onChange={set("no_telepon")} placeholder="Nomor telepon" inputMode="numeric" aria-invalid={!!err.no_telepon} className={field} />
+          {err.no_telepon && <p className="mt-1 text-xs text-danger">{err.no_telepon}</p>}
         </div>
         <div className="sm:col-span-2">
           <label htmlFor="alamat" className={label}>Alamat</label>
