@@ -1,0 +1,10 @@
+Skenario,Bulan,Target_Mitra_Aktif,Indeks_Musiman,Proyeksi_Pendapatan,Estimasi_Nota,Estimasi_Item_Pcs
+S1 - Status Quo (Tanpa Intervensi),2026-12,1,1.097,1799904,19,654
+S1 - Status Quo (Tanpa Intervensi),2027-01,1,0.9999,1640584,17,597
+S1 - Status Quo (Tanpa Intervensi),2027-02,1,1.0783,1769148,18,643
+S2 - Realistis (Win-Back Prioritas Villa),2026-12,4,1.097,16039695,61,2335
+S2 - Realistis (Win-Back Prioritas Villa),2027-01,6,0.9999,21312826,76,2962
+S2 - Realistis (Win-Back Prioritas Villa),2027-02,8,1.0783,24998530,100,3913
+S3 - Optimistis (Pemulihan Penuh + Nataru),2026-12,8,1.097,25433115,102,3981
+S3 - Optimistis (Pemulihan Penuh + Nataru),2027-01,12,0.9999,31743831,130,5129
+S3 - Optimistis (Pemulihan Penuh + Nataru),2027-02,16,1.0783,38262482,177,6968
